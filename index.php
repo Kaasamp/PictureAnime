@@ -33,9 +33,6 @@ if ($result) {
 // Ambil data genre dari database
 $genres_list = getAllGenres();
 ?>
-
-<?php include 'footer.php'; ?>
-
 <!DOCTYPE html>
 <html lang="id" class="dark">
 <head>
@@ -620,10 +617,6 @@ document.addEventListener("DOMContentLoaded", async function () {
 });
 </script>
 
-<<<<<<< HEAD
-=======
-
->>>>>>> 0fb236b99da80a81bdf79d448423a593d6adee25
 <?php include 'footer.php'; ?>
 
 </body>
