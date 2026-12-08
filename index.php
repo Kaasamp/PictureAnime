@@ -30,7 +30,7 @@ if ($navUser) {
     $navBorder = getActiveBorderData($conn, $navUser);
 }
 
-// 2. Ambil Daftar Anime (via API lokal, dengan fallback langsung ke database)
+// 2. Ambil Daftar Anime langsung dari API (api-anime.php)
 $animeList = getAllAnime();
 if (empty($animeList)) {
     $tblAnime = mysqli_query($conn, "SHOW TABLES LIKE 'anime_list'");
@@ -38,6 +38,11 @@ if (empty($animeList)) {
         $qAnime = mysqli_query($conn, "SELECT * FROM anime_list ORDER BY id DESC");
         if ($qAnime) {
             while ($row = mysqli_fetch_assoc($qAnime)) {
+                $r    = isset($row['rating']) && is_numeric($row['rating']) ? (float)$row['rating'] : 8.00;
+                $prev = (isset($row['prev_rating']) && $row['prev_rating'] !== null) ? (float)$row['prev_rating'] : $r;
+                $row['rating']       = number_format($r, 2, '.', '');
+                $row['prev_rating']  = number_format($prev, 2, '.', '');
+                $row['rating_trend'] = ($r > $prev) ? 'up' : (($r < $prev) ? 'down' : 'same');
                 $animeList[] = $row;
             }
         }
@@ -51,7 +56,7 @@ if ($tblGenre && mysqli_num_rows($tblGenre) > 0) {
     $genres = getAllGenres();
 }
 
-// 4. Ambil Riwayat Tontonan User (Jika Login)
+// 4. Ambil Riwayat Tontonan User
 $watchHistory = [];
 if ($navUser) {
     $tblHistory = mysqli_query($conn, "SHOW TABLES LIKE 'watch_history'");
@@ -98,6 +103,12 @@ $featuredAnime = $animeList[0] ?? null;
         body { font-family: 'Inter', sans-serif; }
         .no-scrollbar::-webkit-scrollbar { display: none; }
         .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        @keyframes pulsePop {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.14); }
+            100% { transform: scale(1); }
+        }
+        .rating-pop { animation: pulsePop 0.35s ease-out; }
     </style>
 </head>
 <body class="bg-slate-50 text-slate-900 dark:bg-darkBg dark:text-slate-100 min-h-screen flex flex-col justify-between transition-colors duration-300">
@@ -138,7 +149,6 @@ $featuredAnime = $animeList[0] ?? null;
                         class="w-full bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-full py-2 pl-9 pr-4 text-xs text-slate-900 dark:text-slate-200 focus:outline-none focus:border-primaryNeon transition-all">
                     <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
                     
-                    <!-- Hasil Live Search -->
                     <div id="liveSearchResults" class="hidden absolute left-0 right-0 mt-2 bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden z-50 max-h-80 overflow-y-auto"></div>
                 </div>
 
@@ -227,17 +237,18 @@ $featuredAnime = $animeList[0] ?? null;
     <!-- ==================== MAIN CONTENT ==================== -->
     <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 flex-grow w-full space-y-10">
 
-        <!-- HERO BANNER (SPLIT POSTER UTUH) -->
+        <!-- HERO BANNER (SPLIT POSTER UTUH + RATING POJOK KIRI ATAS) -->
         <?php if ($featuredAnime): 
-            $heroImg = $featuredAnime['image_url'] ?? $featuredAnime['poster'] ?? $featuredAnime['cover'] ?? 'https://placehold.co/300x420/131b2e/8b5cf6?text=PicterAnime';
+            $heroId     = intval($featuredAnime['id']);
+            $heroImg    = $featuredAnime['image_url'] ?? $featuredAnime['poster'] ?? $featuredAnime['cover'] ?? 'https://placehold.co/300x420/131b2e/8b5cf6?text=PicterAnime';
+            $heroRating = number_format((float)($featuredAnime['rating'] ?? 8.00), 2, '.', '');
+            $heroTrend  = $featuredAnime['rating_trend'] ?? 'same';
         ?>
         <section class="relative rounded-3xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-2xl bg-slate-900">
-            <!-- Latar Belakang Ambient Blur -->
             <img src="<?= htmlspecialchars($heroImg); ?>" alt="" aria-hidden="true" class="absolute inset-0 w-full h-full object-cover opacity-35 scale-110 blur-2xl pointer-events-none">
             <div class="absolute inset-0 bg-gradient-to-r from-darkBg/95 via-darkBg/80 to-darkBg/60"></div>
             <div class="absolute inset-0 bg-gradient-to-t from-darkBg via-transparent to-darkBg/40"></div>
 
-            <!-- Konten Utama: Teks di Kiri + Poster Utuh di Kanan -->
             <div class="relative z-10 p-6 sm:p-10 flex flex-col-reverse md:flex-row items-center justify-between gap-6 md:gap-10">
                 
                 <!-- Info Anime (Kiri) -->
@@ -246,11 +257,6 @@ $featuredAnime = $animeList[0] ?? null;
                         <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-wider bg-primaryNeon/20 text-primaryNeon border border-primaryNeon/40">
                             <i class="fa-solid fa-sparkles"></i> Rekomendasi Utama
                         </span>
-                        <?php if (!empty($featuredAnime['rating'])): ?>
-                            <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-amber-500/20 text-amber-400 border border-amber-500/30">
-                                <i class="fa-solid fa-star text-[10px]"></i> <?= htmlspecialchars($featuredAnime['rating']); ?>
-                            </span>
-                        <?php endif; ?>
                     </div>
 
                     <h1 class="text-2xl sm:text-4xl font-black text-white leading-tight">
@@ -262,7 +268,7 @@ $featuredAnime = $animeList[0] ?? null;
                     </p>
 
                     <div class="mt-6 flex flex-wrap items-center justify-center md:justify-start gap-3">
-                        <a href="detail.php?id=<?= intval($featuredAnime['id']); ?>" class="px-6 py-3 rounded-xl bg-gradient-to-r from-primaryNeon to-accentNeon hover:opacity-90 text-white text-xs font-extrabold shadow-lg shadow-primaryNeon/30 flex items-center gap-2 transition-all">
+                        <a href="detail.php?id=<?= $heroId; ?>" class="px-6 py-3 rounded-xl bg-gradient-to-r from-primaryNeon to-accentNeon hover:opacity-90 text-white text-xs font-extrabold shadow-lg shadow-primaryNeon/30 flex items-center gap-2 transition-all">
                             <i class="fa-solid fa-play"></i> Tonton Sekarang
                         </a>
                         <?php if (!empty($featuredAnime['status'])): ?>
@@ -273,17 +279,45 @@ $featuredAnime = $animeList[0] ?? null;
                     </div>
                 </div>
 
-                <!-- Poster Utuh Tanpa Terpotong (Kanan) -->
-                <a href="detail.php?id=<?= intval($featuredAnime['id']); ?>" class="group relative w-44 sm:w-52 md:w-56 aspect-[3/4] rounded-2xl overflow-hidden border-2 border-white/15 shadow-2xl flex-shrink-0 bg-slate-950">
-                    <img src="<?= htmlspecialchars($heroImg); ?>" alt="<?= htmlspecialchars($featuredAnime['title'] ?? 'Featured'); ?>" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500">
-                    <div class="absolute inset-0 ring-1 ring-inset ring-white/10 rounded-2xl pointer-events-none"></div>
-                </a>
+                <!-- Poster Utuh + Rating Naik-Turun di Pojok Kiri Atas -->
+                <div class="relative w-44 sm:w-52 md:w-56 aspect-[3/4] rounded-2xl overflow-hidden border-2 border-white/15 shadow-2xl flex-shrink-0 bg-slate-950 group">
+                    <!-- Badge Rating Naik-Turun Pojok Kiri Atas -->
+                    <div data-rating-badge="<?= $heroId; ?>" class="absolute top-2.5 left-2.5 z-20 flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-black/80 backdrop-blur-md border border-white/15 shadow-lg">
+                        <i class="fa-solid fa-star text-amber-400 text-[10px]"></i>
+                        <span class="rating-value text-[11px] font-black text-white tracking-tight"><?= $heroRating; ?></span>
+                        
+                        <!-- Ikon Tren Naik / Turun -->
+                        <span class="rating-trend-icon text-[10px] font-black <?= $heroTrend === 'up' ? 'text-emerald-400' : ($heroTrend === 'down' ? 'text-rose-400' : 'text-slate-400'); ?>">
+                            <?php if ($heroTrend === 'up'): ?>
+                                <i class="fa-solid fa-caret-up"></i>
+                            <?php elseif ($heroTrend === 'down'): ?>
+                                <i class="fa-solid fa-caret-down"></i>
+                            <?php else: ?>
+                                <i class="fa-solid fa-minus text-[8px]"></i>
+                            <?php endif; ?>
+                        </span>
+
+                        <!-- Kontrol Naik / Turun API -->
+                        <div class="flex flex-col leading-none ml-0.5 pl-1.5 border-l border-white/15">
+                            <button type="button" onclick="rateAnime(<?= $heroId; ?>, 'up')" title="Naikkan Rating" class="text-[9px] text-slate-300 hover:text-emerald-400 transition-colors leading-none py-0.5">
+                                <i class="fa-solid fa-chevron-up"></i>
+                            </button>
+                            <button type="button" onclick="rateAnime(<?= $heroId; ?>, 'down')" title="Turunkan Rating" class="text-[9px] text-slate-300 hover:text-rose-400 transition-colors leading-none py-0.5">
+                                <i class="fa-solid fa-chevron-down"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <a href="detail.php?id=<?= $heroId; ?>" class="block w-full h-full">
+                        <img src="<?= htmlspecialchars($heroImg); ?>" alt="<?= htmlspecialchars($featuredAnime['title'] ?? 'Featured'); ?>" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500">
+                    </a>
+                </div>
 
             </div>
         </section>
         <?php endif; ?>
 
-        <!-- LANJUTKAN MENONTON (KHUSUS USER LOGIN YANG PUNYA RIWAYAT) -->
+        <!-- LANJUTKAN MENONTON -->
         <?php if (!empty($watchHistory)): ?>
         <section>
             <div class="flex items-center justify-between mb-4">
@@ -342,39 +376,69 @@ $featuredAnime = $animeList[0] ?? null;
                         </span>
                         Daftar Anime Terbaru
                     </h2>
-                    <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Tonton episode untuk mengumpulkan EXP dan membuka border avatar baru.</p>
+                    <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Rating di pojok kiri atas tersinkron otomatis dengan API & dapat dinaik-turunkan.</p>
                 </div>
             </div>
 
             <?php if (!empty($animeList)): ?>
                 <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5">
                     <?php foreach ($animeList as $anime): 
-                        $imgUrl = $anime['image_url'] ?? $anime['poster'] ?? $anime['cover'] ?? 'https://placehold.co/300x420/131b2e/8b5cf6?text=No+Image';
+                        $aid     = intval($anime['id']);
+                        $imgUrl  = $anime['image_url'] ?? $anime['poster'] ?? $anime['cover'] ?? 'https://placehold.co/300x420/131b2e/8b5cf6?text=No+Image';
+                        $rVal    = number_format((float)($anime['rating'] ?? 8.00), 2, '.', '');
+                        $rTrend  = $anime['rating_trend'] ?? 'same';
                     ?>
-                        <a href="detail.php?id=<?= intval($anime['id']); ?>" class="group bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 hover:border-primaryNeon rounded-2xl overflow-hidden shadow-md hover:shadow-xl hover:shadow-primaryNeon/10 hover:-translate-y-1 transition-all duration-300 flex flex-col">
+                        <div class="group bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 hover:border-primaryNeon rounded-2xl overflow-hidden shadow-md hover:shadow-xl hover:shadow-primaryNeon/10 hover:-translate-y-1 transition-all duration-300 flex flex-col">
+                            
+                            <!-- Poster Wrapper -->
                             <div class="relative aspect-[3/4] overflow-hidden bg-slate-900">
-                                <img src="<?= htmlspecialchars($imgUrl); ?>" alt="<?= htmlspecialchars($anime['title'] ?? ''); ?>" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500">
                                 
-                                <?php if (!empty($anime['rating'])): ?>
-                                    <span class="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-lg bg-black/75 backdrop-blur-md text-amber-400 text-[10px] font-extrabold flex items-center gap-1">
-                                        <i class="fa-solid fa-star text-[9px]"></i> <?= htmlspecialchars($anime['rating']); ?>
+                                <!-- RATING NAIK-TURUN DI POJOK KIRI ATAS (TERHUBUNG API) -->
+                                <div data-rating-badge="<?= $aid; ?>" class="absolute top-2.5 left-2.5 z-20 flex items-center gap-1.5 px-2 py-1 rounded-xl bg-black/80 backdrop-blur-md border border-white/15 shadow-lg">
+                                    <i class="fa-solid fa-star text-amber-400 text-[10px]"></i>
+                                    <span class="rating-value text-[11px] font-black text-white tracking-tight"><?= $rVal; ?></span>
+                                    
+                                    <!-- Ikon Indikator Naik (Hijau) / Turun (Merah) -->
+                                    <span class="rating-trend-icon text-[10px] font-black <?= $rTrend === 'up' ? 'text-emerald-400' : ($rTrend === 'down' ? 'text-rose-400' : 'text-slate-400'); ?>">
+                                        <?php if ($rTrend === 'up'): ?>
+                                            <i class="fa-solid fa-caret-up"></i>
+                                        <?php elseif ($rTrend === 'down'): ?>
+                                            <i class="fa-solid fa-caret-down"></i>
+                                        <?php else: ?>
+                                            <i class="fa-solid fa-minus text-[8px]"></i>
+                                        <?php endif; ?>
                                     </span>
-                                <?php endif; ?>
+
+                                    <!-- Tombol Naik & Turun Rating -->
+                                    <div class="flex flex-col leading-none ml-0.5 pl-1.5 border-l border-white/15">
+                                        <button type="button" onclick="rateAnime(<?= $aid; ?>, 'up')" title="Naikkan Rating (+0.10)" class="text-[9px] text-slate-300 hover:text-emerald-400 transition-colors leading-none py-0.5 cursor-pointer">
+                                            <i class="fa-solid fa-chevron-up"></i>
+                                        </button>
+                                        <button type="button" onclick="rateAnime(<?= $aid; ?>, 'down')" title="Turunkan Rating (-0.10)" class="text-[9px] text-slate-300 hover:text-rose-400 transition-colors leading-none py-0.5 cursor-pointer">
+                                            <i class="fa-solid fa-chevron-down"></i>
+                                        </button>
+                                    </div>
+                                </div>
 
                                 <?php if (!empty($anime['status'])): ?>
-                                    <span class="absolute top-2.5 right-2.5 px-2 py-0.5 rounded-lg bg-primaryNeon/90 text-white text-[10px] font-bold">
+                                    <span class="absolute top-2.5 right-2.5 z-10 px-2 py-0.5 rounded-lg bg-primaryNeon/90 text-white text-[10px] font-bold pointer-events-none">
                                         <?= htmlspecialchars($anime['status']); ?>
                                     </span>
                                 <?php endif; ?>
 
-                                <div class="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                                    <div class="w-12 h-12 rounded-full bg-primaryNeon text-white flex items-center justify-center shadow-lg shadow-primaryNeon/50">
-                                        <i class="fa-solid fa-play ml-0.5"></i>
+                                <a href="detail.php?id=<?= $aid; ?>" class="block w-full h-full">
+                                    <img src="<?= htmlspecialchars($imgUrl); ?>" alt="<?= htmlspecialchars($anime['title'] ?? ''); ?>" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500">
+
+                                    <div class="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                                        <div class="w-12 h-12 rounded-full bg-primaryNeon text-white flex items-center justify-center shadow-lg shadow-primaryNeon/50">
+                                            <i class="fa-solid fa-play ml-0.5"></i>
+                                        </div>
                                     </div>
-                                </div>
+                                </a>
                             </div>
 
-                            <div class="p-3.5 flex-grow flex flex-col justify-between">
+                            <!-- Info Judul & EXP -->
+                            <a href="detail.php?id=<?= $aid; ?>" class="p-3.5 flex-grow flex flex-col justify-between">
                                 <h3 class="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white line-clamp-2 group-hover:text-primaryNeon transition-colors">
                                     <?= htmlspecialchars($anime['title'] ?? 'Tanpa Judul'); ?>
                                 </h3>
@@ -382,8 +446,8 @@ $featuredAnime = $animeList[0] ?? null;
                                     <span><?= htmlspecialchars($anime['type'] ?? 'TV'); ?></span>
                                     <span class="text-primaryNeon font-bold">+25 EXP</span>
                                 </div>
-                            </div>
-                        </a>
+                            </a>
+                        </div>
                     <?php endforeach; ?>
                 </div>
             <?php else: ?>
@@ -397,13 +461,80 @@ $featuredAnime = $animeList[0] ?? null;
 
     </main>
 
-    <!-- Footer (Hanya dipanggil 1 kali) -->
+    <!-- Footer -->
     <?php if (file_exists('footer.php')): ?>
         <?php include 'footer.php'; ?>
     <?php endif; ?>
 
     <script>
-        // 1. Toggle Popup Dropdown Profil
+        // ========================================================
+        // 1. SISTEM RATING NAIK-TURUN TERHUBUNG KE api-anime.php
+        // ========================================================
+        function applyRatingUI(animeId, rating, trend) {
+            const badges = document.querySelectorAll(`[data-rating-badge="${animeId}"]`);
+            badges.forEach(badge => {
+                const valEl   = badge.querySelector('.rating-value');
+                const trendEl = badge.querySelector('.rating-trend-icon');
+
+                if (valEl && valEl.textContent !== rating) {
+                    valEl.textContent = rating;
+                    badge.classList.remove('rating-pop');
+                    void badge.offsetWidth; // trigger reflow animasi
+                    badge.classList.add('rating-pop');
+                }
+
+                if (trendEl) {
+                    trendEl.className = 'rating-trend-icon text-[10px] font-black';
+                    if (trend === 'up') {
+                        trendEl.classList.add('text-emerald-400');
+                        trendEl.innerHTML = '<i class="fa-solid fa-caret-up"></i>';
+                    } else if (trend === 'down') {
+                        trendEl.classList.add('text-rose-400');
+                        trendEl.innerHTML = '<i class="fa-solid fa-caret-down"></i>';
+                    } else {
+                        trendEl.classList.add('text-slate-400');
+                        trendEl.innerHTML = '<i class="fa-solid fa-minus text-[8px]"></i>';
+                    }
+                }
+            });
+        }
+
+        function rateAnime(animeId, direction) {
+            const formData = new FormData();
+            formData.append('action', 'rate');
+            formData.append('anime_id', animeId);
+            formData.append('direction', direction);
+
+            fetch('api-anime.php', {
+                method: 'POST',
+                body: formData
+            })
+            .then(res => res.json())
+            .then(res => {
+                if (res.status === 'success' && res.data) {
+                    applyRatingUI(animeId, res.data.rating, res.data.rating_trend);
+                }
+            })
+            .catch(err => console.error('Gagal update rating API:', err));
+        }
+
+        // Auto-sync rating setiap 10 detik dari api-anime.php
+        setInterval(() => {
+            fetch('api-anime.php')
+                .then(res => res.json())
+                .then(res => {
+                    if (res.status === 'success' && Array.isArray(res.data)) {
+                        res.data.forEach(item => {
+                            applyRatingUI(item.id, item.rating, item.rating_trend);
+                        });
+                    }
+                })
+                .catch(() => {});
+        }, 10000);
+
+        // ========================================================
+        // 2. TOGGLE POPUP DROPDOWN PROFIL
+        // ========================================================
         const profileBtn = document.getElementById('profileBtn');
         const profileDropdown = document.getElementById('profileDropdown');
         const profileMenuWrapper = document.getElementById('profileMenuWrapper');
@@ -421,7 +552,9 @@ $featuredAnime = $animeList[0] ?? null;
             });
         }
 
-        // 2. Live Search AJAX
+        // ========================================================
+        // 3. LIVE SEARCH AJAX
+        // ========================================================
         const searchInput = document.getElementById('liveSearchInput');
         const searchResults = document.getElementById('liveSearchResults');
 
@@ -457,7 +590,9 @@ $featuredAnime = $animeList[0] ?? null;
             });
         }
 
-        // 3. Toggle Dark / Light Mode
+        // ========================================================
+        // 4. TOGGLE DARK / LIGHT MODE
+        // ========================================================
         const themeToggleBtn = document.getElementById('themeToggleBtn');
         const themeIcon = document.getElementById('themeIcon');
         const htmlEl = document.documentElement;

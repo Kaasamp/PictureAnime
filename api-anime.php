@@ -442,6 +442,169 @@ foreach ($data as $anime) {
     }
 }
 
+// Auto-setup kolom rating & prev_rating pada tabel anime_list jika belum ada
+function ensureRatingColumns($conn) {
+    $tbl = mysqli_query($conn, "SHOW TABLES LIKE 'anime_list'");
+    if (!$tbl || mysqli_num_rows($tbl) === 0) return;
+
+    $colRating = mysqli_query($conn, "SHOW COLUMNS FROM anime_list LIKE 'rating'");
+    if ($colRating && mysqli_num_rows($colRating) === 0) {
+        mysqli_query($conn, "ALTER TABLE anime_list ADD COLUMN rating DECIMAL(3,2) NOT NULL DEFAULT 8.00");
+    } else {
+        // Pastikan tipe kolom mendukung desimal 2 angka (misal 8.75)
+        mysqli_query($conn, "ALTER TABLE anime_list MODIFY COLUMN rating DECIMAL(3,2) NOT NULL DEFAULT 8.00");
+    }
+
+    $colPrev = mysqli_query($conn, "SHOW COLUMNS FROM anime_list LIKE 'prev_rating'");
+    if ($colPrev && mysqli_num_rows($colPrev) === 0) {
+        mysqli_query($conn, "ALTER TABLE anime_list ADD COLUMN prev_rating DECIMAL(3,2) NULL DEFAULT NULL");
+    }
+}
+
+ensureRatingColumns($conn);
+
+// Helper format data anime + status tren naik/turun
+function formatAnimeRow($row) {
+    $rating = isset($row['rating']) && is_numeric($row['rating']) ? (float)$row['rating'] : 8.00;
+    $prev   = (isset($row['prev_rating']) && $row['prev_rating'] !== null && is_numeric($row['prev_rating']))
+              ? (float)$row['prev_rating']
+              : $rating;
+
+    $diff = round($rating - $prev, 2);
+    if ($diff > 0) {
+        $trend = 'up';
+    } elseif ($diff < 0) {
+        $trend = 'down';
+    } else {
+        $trend = 'same';
+    }
+
+    $row['rating']      = number_format($rating, 2, '.', '');
+    $row['prev_rating'] = number_format($prev, 2, '.', '');
+    $row['rating_trend'] = $trend;
+    $row['rating_diff']  = ($diff > 0 ? '+' : '') . number_format($diff, 2, '.', '');
+    return $row;
+}
+
+$action = $_POST['action'] ?? $_GET['action'] ?? '';
+
+// ============================================================
+// 1. AKSI NAIK / TURUN RATING VIA API (POST action=rate)
+// ============================================================
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && $action === 'rate') {
+    $anime_id  = intval($_POST['anime_id'] ?? 0);
+    $direction = $_POST['direction'] ?? '';
+    $step      = 0.10; // Besar kenaikan/penurunan tiap klik
+
+    if ($anime_id <= 0 || !in_array($direction, ['up', 'down'])) {
+        http_response_code(400);
+        echo json_encode(['status' => 'error', 'message' => 'Parameter anime_id atau direction tidak valid']);
+        exit;
+    }
+
+    $res = mysqli_query($conn, "SELECT * FROM anime_list WHERE id = $anime_id LIMIT 1");
+    if (!$res || mysqli_num_rows($res) === 0) {
+        http_response_code(404);
+        echo json_encode(['status' => 'error', 'message' => 'Anime tidak ditemukan']);
+        exit;
+    }
+
+    $anime     = mysqli_fetch_assoc($res);
+    $oldRating = isset($anime['rating']) && is_numeric($anime['rating']) ? (float)$anime['rating'] : 8.00;
+
+    if ($direction === 'up') {
+        $newRating = min(10.00, round($oldRating + $step, 2));
+    } else {
+        $newRating = max(1.00, round($oldRating - $step, 2));
+    }
+
+    mysqli_query($conn, "UPDATE anime_list SET prev_rating = '$oldRating', rating = '$newRating' WHERE id = $anime_id");
+
+    $updatedRes = mysqli_query($conn, "SELECT * FROM anime_list WHERE id = $anime_id LIMIT 1");
+    $updatedRow = formatAnimeRow(mysqli_fetch_assoc($updatedRes));
+
+    echo json_encode([
+        'status'  => 'success',
+        'message' => $direction === 'up' ? 'Rating berhasil naik' : 'Rating berhasil turun',
+        'data'    => $updatedRow
+    ]);
+    exit;
+}
+
+// ============================================================
+// 2. SINKRONISASI RATING DARI JIKAN / MYANIMELIST API (OPSIONAL)
+//    Akses: api-anime.php?action=sync_jikan&id=1
+// ============================================================
+if ($action === 'sync_jikan') {
+    $anime_id = intval($_GET['id'] ?? $_POST['id'] ?? 0);
+    $where    = $anime_id > 0 ? "WHERE id = $anime_id" : "ORDER BY id DESC LIMIT 10";
+    $query    = mysqli_query($conn, "SELECT * FROM anime_list $where");
+    $synced   = [];
+
+    while ($row = mysqli_fetch_assoc($query)) {
+        $title = urlencode($row['title'] ?? '');
+        if (empty($title)) continue;
+
+        $jikanUrl = "https://api.jikan.moe/v4/anime?q={$title}&limit=1";
+        $ctx      = stream_context_create(['http' => ['timeout' => 5]]);
+        $resp     = @file_get_contents($jikanUrl, false, $ctx);
+
+        if ($resp) {
+            $json  = json_decode($resp, true);
+            $score = $json['data'][0]['score'] ?? null;
+            if ($score !== null && is_numeric($score)) {
+                $oldRating = (float)($row['rating'] ?? 8.00);
+                $newRating = round((float)$score, 2);
+                $id        = intval($row['id']);
+
+                mysqli_query($conn, "UPDATE anime_list SET prev_rating = '$oldRating', rating = '$newRating' WHERE id = $id");
+                $resNew   = mysqli_query($conn, "SELECT * FROM anime_list WHERE id = $id LIMIT 1");
+                $synced[] = formatAnimeRow(mysqli_fetch_assoc($resNew));
+            }
+        }
+    }
+
+    echo json_encode([
+        'status' => 'success',
+        'synced_count' => count($synced),
+        'data'   => $synced
+    ]);
+    exit;
+}
+
+// ============================================================
+// 3. GET DETAIL ANIME ATAU SEMUA DAFTAR ANIME
+// ============================================================
+if (isset($_GET['id'])) {
+    $id  = intval($_GET['id']);
+    $res = mysqli_query($conn, "SELECT * FROM anime_list WHERE id = $id LIMIT 1");
+
+    if ($res && mysqli_num_rows($res) > 0) {
+        echo json_encode([
+            'status' => 'success',
+            'data'   => formatAnimeRow(mysqli_fetch_assoc($res))
+        ]);
+    } else {
+        http_response_code(404);
+        echo json_encode(['status' => 'error', 'message' => 'Anime tidak ditemukan']);
+    }
+    exit;
+}
+
+$data = [];
+$res  = mysqli_query($conn, "SELECT * FROM anime_list ORDER BY id DESC");
+if ($res) {
+    while ($row = mysqli_fetch_assoc($res)) {
+        $data[] = formatAnimeRow($row);
+    }
+}
+
+echo json_encode([
+    'status' => 'success',
+    'total'  => count($data),
+    'data'   => $data
+]);
+
 // ===============================
 // RESPONSE JSON
 // ===============================
