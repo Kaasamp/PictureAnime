@@ -1,4 +1,3 @@
-
 <?php
 header("Content-Type: application/json; charset=UTF-8");
 header("Access-Control-Allow-Origin: *");
@@ -16,622 +15,434 @@ $pass = "";
 $db   = "db_picteranime";
 
 $conn = new mysqli($host, $user, $pass, $db);
-
 if ($conn->connect_error) {
     http_response_code(500);
-    echo json_encode([
-        "status" => "error",
-        "message" => "Koneksi database gagal"
-    ]);
+    echo json_encode(["status" => "error", "message" => "Koneksi database gagal"]);
     exit;
 }
-
 $conn->set_charset("utf8mb4");
 
 // ===============================
-// PERIKSA TABEL
+// PERIKSA TABEL & TAMBAH KOLOM OTOMATIS
 // ===============================
 $tableCheck = $conn->query("SHOW TABLES LIKE 'anime_list'");
-
 if (!$tableCheck || $tableCheck->num_rows === 0) {
     http_response_code(500);
-    echo json_encode([
-        "status" => "error",
-        "message" => "Tabel anime_list tidak ditemukan"
-    ]);
+    echo json_encode(["status" => "error", "message" => "Tabel anime_list tidak ditemukan"]);
     exit;
 }
 
-// Ambil kolom database
 $columns = [];
 $columnResult = $conn->query("SHOW COLUMNS FROM anime_list");
-
 while ($column = $columnResult->fetch_assoc()) {
     $columns[] = $column["Field"];
 }
 
-// Tambahkan mal_id otomatis
-if (!in_array("mal_id", $columns)) {
-    if (!$conn->query(
-        "ALTER TABLE anime_list ADD COLUMN mal_id BIGINT NULL"
-    )) {
-        http_response_code(500);
-        echo json_encode([
-            "status" => "error",
-            "message" => "Gagal menambahkan mal_id"
-        ]);
-        exit;
-    }
+$extraColumns = [
+    "mal_id"        => "ALTER TABLE anime_list ADD COLUMN mal_id BIGINT NULL DEFAULT NULL",
+    "score"         => "ALTER TABLE anime_list ADD COLUMN score DECIMAL(3,2) NULL DEFAULT NULL",
+    "prev_rating"   => "ALTER TABLE anime_list ADD COLUMN prev_rating DECIMAL(3,2) NULL DEFAULT NULL",
+    "status"        => "ALTER TABLE anime_list ADD COLUMN status VARCHAR(50) NULL DEFAULT NULL",
+    "type"          => "ALTER TABLE anime_list ADD COLUMN type VARCHAR(30) NULL DEFAULT NULL",
+    "mal_synced_at" => "ALTER TABLE anime_list ADD COLUMN mal_synced_at DATETIME NULL DEFAULT NULL"
+];
 
-    $columns[] = "mal_id";
+foreach ($extraColumns as $col => $sql) {
+    if (!in_array($col, $columns)) {
+        if ($conn->query($sql)) {
+            $columns[] = $col;
+        }
+    }
 }
 
-// Periksa kolom wajib
 foreach (["id", "title", "image_url"] as $required) {
     if (!in_array($required, $columns)) {
         http_response_code(500);
-        echo json_encode([
-            "status" => "error",
-            "message" => "Kolom $required tidak ditemukan"
-        ]);
+        echo json_encode(["status" => "error", "message" => "Kolom $required tidak ditemukan"]);
         exit;
     }
 }
 
 // ===============================
-// FUNGSI REQUEST JIKAN API
+// HELPER REQUEST JIKAN API (MYANIMELIST)
 // ===============================
-function getJikan($endpoint) {
-
+function getJikan($endpoint, $timeout = 10) {
     $url = "https://api.jikan.moe/v4/" . $endpoint;
 
     if (function_exists("curl_init")) {
-
         $ch = curl_init($url);
-
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT => 30,
-            CURLOPT_CONNECTTIMEOUT => 10,
+            CURLOPT_TIMEOUT        => $timeout,
+            CURLOPT_CONNECTTIMEOUT => 5,
             CURLOPT_FOLLOWLOCATION => true,
-            CURLOPT_USERAGENT => "PicterAnime/1.0"
+            CURLOPT_SSL_VERIFYPEER => false,
+            CURLOPT_SSL_VERIFYHOST => false,
+            CURLOPT_USERAGENT      => "Mozilla/5.0 (Windows NT 10.0; Win64; x64) PicterAnime/1.0"
         ]);
-
         $response = curl_exec($ch);
         $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-
         curl_close($ch);
 
         if ($response === false || $httpCode !== 200) {
             return false;
         }
-
     } else {
-
         $context = stream_context_create([
             "http" => [
-                "method" => "GET",
-                "timeout" => 30,
-                "header" => "User-Agent: PicterAnime/1.0\r\n"
+                "method"  => "GET",
+                "timeout" => $timeout,
+                "header"  => "User-Agent: PicterAnime/1.0\r\n"
+            ],
+            "ssl" => [
+                "verify_peer"      => false,
+                "verify_peer_name" => false
             ]
         ]);
-
-        $response = @file_get_contents(
-            $url,
-            false,
-            $context
-        );
-
+        $response = @file_get_contents($url, false, $context);
         if ($response === false) {
             return false;
         }
     }
 
     $json = json_decode($response, true);
-
-    if (
-        !is_array($json) ||
-        !isset($json["data"])
-    ) {
+    if (!is_array($json) || !isset($json["data"])) {
         return false;
     }
-
     return $json;
 }
 
+// Pencarian bertahap jika judul terlalu panjang atau ada subjudul
+function searchMalSmart($title, $savedMal = 0) {
+    if ($savedMal > 0) {
+        $res = getJikan("anime/$savedMal", 6);
+        if ($res && !empty($res["data"])) {
+            return $res["data"];
+        }
+    }
+
+    $candidates = [];
+    $cleanTitle = trim($title);
+    if ($cleanTitle !== "") {
+        $candidates[] = $cleanTitle;
+
+        // Potong bagian setelah tanda titik dua (:) atau koma (,)
+        $beforeColon = trim(preg_split('/[:,\-–]/', $cleanTitle)[0]);
+        if ($beforeColon !== "" && !in_array($beforeColon, $candidates)) {
+            $candidates[] = $beforeColon;
+        }
+
+        // Hapus embel-embel Season (2nd Season, 3rd Season, Season 2, Part 2)
+        $noSeason = trim(preg_replace('/\b(\d+(st|nd|rd|th)\s+season|season\s+\d+|part\s+\d+)\b/i', '', $beforeColon));
+        if ($noSeason !== "" && !in_array($noSeason, $candidates)) {
+            $candidates[] = $noSeason;
+        }
+
+        // Ambil maksimal 4 kata pertama sebagai fallback terakhir
+        $words = explode(' ', $noSeason);
+        if (count($words) > 4) {
+            $shortWords = implode(' ', array_slice($words, 0, 4));
+            if (!in_array($shortWords, $candidates)) {
+                $candidates[] = $shortWords;
+            }
+        }
+    }
+
+    foreach ($candidates as $queryTitle) {
+        $res = getJikan("anime?q=" . urlencode($queryTitle) . "&limit=1", 6);
+        if ($res && !empty($res["data"][0])) {
+            return $res["data"][0];
+        }
+        usleep(350000);
+    }
+
+    return null;
+}
+
+function getEffectiveScore($row) {
+    if (isset($row["score"]) && is_numeric($row["score"]) && (float)$row["score"] > 0) {
+        return (float)$row["score"];
+    }
+    if (isset($row["rating"]) && is_numeric($row["rating"]) && (float)$row["rating"] > 0 && (float)$row["rating"] != 8.00) {
+        return (float)$row["rating"];
+    }
+    return 0.0;
+}
+
+function formatAnimeRow($row) {
+    $current = getEffectiveScore($row);
+    $prev    = (isset($row["prev_rating"]) && $row["prev_rating"] !== null && is_numeric($row["prev_rating"]))
+               ? (float)$row["prev_rating"]
+               : $current;
+
+    $diff  = round($current - $prev, 2);
+    $trend = ($diff > 0) ? "up" : (($diff < 0) ? "down" : "same");
+
+    $formatted = $current > 0 ? number_format($current, 1, ".", "") : "N/A";
+    $row["score"]        = $formatted;
+    $row["rating"]       = $formatted;
+    $row["prev_rating"]  = $prev > 0 ? number_format($prev, 1, ".", "") : "N/A";
+    $row["rating_trend"] = $trend;
+    return $row;
+}
+
 // ===============================
-// SIMPAN / UPDATE ANIME
+// SIMPAN / UPDATE ANIME DARI JIKAN
 // ===============================
 function saveAnime($conn, $anime, $columns) {
-
-    if (
-        empty($anime["mal_id"]) ||
-        empty($anime["title"])
-    ) {
+    if (empty($anime["mal_id"]) || empty($anime["title"])) {
         return false;
     }
 
-    $malId = (int)$anime["mal_id"];
-
-    $title = $anime["title"];
-
-    $image =
-        $anime["images"]["jpg"]["large_image_url"]
-        ?? $anime["images"]["jpg"]["image_url"]
-        ?? "";
-
-    $score = $anime["score"] ?? null;
-    $synopsis = $anime["synopsis"] ?? "";
+    $malId     = (int)$anime["mal_id"];
+    $title     = $anime["title"];
+    $image     = $anime["images"]["jpg"]["large_image_url"] ?? $anime["images"]["jpg"]["image_url"] ?? "";
+    $score     = (isset($anime["score"]) && is_numeric($anime["score"])) ? round((float)$anime["score"], 2) : null;
+    $synopsis  = $anime["synopsis"] ?? "";
+    $status    = $anime["status"] ?? "Ongoing";
+    $typeAnime = $anime["type"] ?? "TV";
 
     if (empty($image)) {
         return false;
     }
 
-    $values = [
-        "mal_id" => $malId,
-        "title" => $title,
-        "image_url" => $image,
-        "score" => $score,
-        "synopsis" => $synopsis
-    ];
-
-    $fields = [];
-
-    foreach ($values as $field => $value) {
-        if (in_array($field, $columns)) {
-            $fields[$field] = $value;
-        }
-    }
-
-    // Cek anime berdasarkan mal_id
-    $stmt = $conn->prepare(
-        "SELECT id FROM anime_list WHERE mal_id = ? LIMIT 1"
-    );
-
-    if (!$stmt) {
-        return false;
-    }
-
+    $stmt = $conn->prepare("SELECT * FROM anime_list WHERE mal_id = ? LIMIT 1");
+    if (!$stmt) return false;
     $stmt->bind_param("i", $malId);
     $stmt->execute();
-
-    $check = $stmt->get_result();
-    $existing = $check->fetch_assoc();
-
+    $existing = $stmt->get_result()->fetch_assoc();
     $stmt->close();
 
-    // ===============================
-    // UPDATE DATA LAMA
-    // ===============================
     if ($existing) {
+        $localId  = (int)$existing["id"];
+        $oldScore = getEffectiveScore($existing);
 
-        $localId = (int)$existing["id"];
+        $fields = [
+            "title"     => $title,
+            "image_url" => $image,
+            "synopsis"  => $synopsis,
+            "status"    => $status,
+            "type"      => $typeAnime
+        ];
+
+        if ($score !== null && $score > 0) {
+            $fields["score"] = $score;
+            if (in_array("rating", $columns)) {
+                $fields["rating"] = $score;
+            }
+            if ($oldScore > 0 && abs($score - $oldScore) >= 0.01 && in_array("prev_rating", $columns)) {
+                $fields["prev_rating"] = $oldScore;
+            }
+        }
 
         $updates = [];
-        $updateValues = [];
+        $values  = [];
+        $types   = "";
 
-        foreach ($fields as $field => $value) {
-
-            if ($field === "mal_id") {
-                continue;
-            }
-
-            $updates[] = "`$field` = ?";
-            $updateValues[] = $value;
+        foreach ($fields as $col => $val) {
+            if (!in_array($col, $columns)) continue;
+            $updates[] = "`$col` = ?";
+            $values[]  = $val;
+            $types    .= is_numeric($val) ? "d" : "s";
         }
 
         if (!empty($updates)) {
-
-            $sql = "UPDATE anime_list SET "
-                . implode(", ", $updates)
-                . " WHERE id = ?";
-
+            $sql  = "UPDATE anime_list SET " . implode(", ", $updates) . " WHERE id = ?";
             $stmt = $conn->prepare($sql);
-
-            if (!$stmt) {
-                return false;
+            if ($stmt) {
+                $types   .= "i";
+                $values[] = $localId;
+                $stmt->bind_param($types, ...$values);
+                $stmt->execute();
+                $stmt->close();
             }
-
-            $types = "";
-
-            foreach ($updateValues as $value) {
-                $types .= is_numeric($value) && $value !== null
-                    ? "d"
-                    : "s";
-            }
-
-            $types .= "i";
-            $updateValues[] = $localId;
-
-            $stmt->bind_param(
-                $types,
-                ...$updateValues
-            );
-
-            $stmt->execute();
-            $stmt->close();
         }
-
         return $localId;
     }
 
-    // ===============================
-    // INSERT DATA BARU
-    // ===============================
-    $fieldNames = [];
+    $fields = [
+        "mal_id"    => $malId,
+        "title"     => $title,
+        "image_url" => $image,
+        "score"     => $score,
+        "synopsis"  => $synopsis,
+        "status"    => $status,
+        "type"      => $typeAnime
+    ];
+    if (in_array("rating", $columns)) {
+        $fields["rating"] = $score;
+    }
+
+    $fieldNames   = [];
     $placeholders = [];
     $insertValues = [];
+    $types        = "";
 
-    foreach ($fields as $field => $value) {
-
-        $fieldNames[] = "`$field`";
+    foreach ($fields as $col => $val) {
+        if (!in_array($col, $columns)) continue;
+        $fieldNames[]   = "`$col`";
         $placeholders[] = "?";
-        $insertValues[] = $value;
+        $insertValues[] = $val;
+        $types         .= (is_numeric($val) && $val !== null) ? "d" : "s";
     }
 
-    $sql = "INSERT INTO anime_list ("
-        . implode(", ", $fieldNames)
-        . ") VALUES ("
-        . implode(", ", $placeholders)
-        . ")";
-
+    $sql  = "INSERT INTO anime_list (" . implode(", ", $fieldNames) . ") VALUES (" . implode(", ", $placeholders) . ")";
     $stmt = $conn->prepare($sql);
+    if (!$stmt) return false;
 
-    if (!$stmt) {
-        return false;
-    }
-
-    $types = "";
-
-    foreach ($insertValues as $value) {
-        $types .= is_numeric($value) && $value !== null
-            ? "d"
-            : "s";
-    }
-
-    $stmt->bind_param(
-        $types,
-        ...$insertValues
-    );
-
+    $stmt->bind_param($types, ...$insertValues);
     if (!$stmt->execute()) {
         $stmt->close();
         return false;
     }
 
     $localId = (int)$conn->insert_id;
-
     $stmt->close();
-
     return $localId;
 }
 
-// ===============================
-// PARAMETER API
-// ===============================
-$type = $_GET["type"] ?? "popular";
-
-$page = isset($_GET["page"])
-    ? (int)$_GET["page"]
-    : 1;
-
-$page = max(1, min($page, 100));
-
-$endpoint = "";
-
-switch ($type) {
-
-    case "popular":
-
-        $endpoint =
-            "top/anime?filter=bypopularity"
-            . "&page=$page&limit=24&sfw=true";
-
-        break;
-
-    case "latest":
-
-        $endpoint =
-            "seasons/now?page=$page&limit=24&sfw=true";
-
-        break;
-
-    case "search":
-
-        $keyword = trim($_GET["q"] ?? "");
-
-        if ($keyword === "") {
-            http_response_code(400);
-
-            echo json_encode([
-                "status" => "error",
-                "message" => "Masukkan judul anime"
-            ]);
-
-            exit;
-        }
-
-        $endpoint =
-            "anime?q=" . urlencode($keyword)
-            . "&page=$page&limit=24&sfw=true";
-
-        break;
-
-    case "detail":
-
-        $malId = isset($_GET["id"])
-            ? (int)$_GET["id"]
-            : 0;
-
-        if ($malId <= 0) {
-            http_response_code(400);
-
-            echo json_encode([
-                "status" => "error",
-                "message" => "ID anime tidak valid"
-            ]);
-
-            exit;
-        }
-
-        $endpoint = "anime/$malId/full";
-
-        break;
-
-    default:
-
-        http_response_code(400);
-
-        echo json_encode([
-            "status" => "error",
-            "message" => "Jenis API tidak dikenal"
-        ]);
-
-        exit;
-}
-
-// ===============================
-// REQUEST API
-// ===============================
-$result = getJikan($endpoint);
-
-if (!$result) {
-
-    http_response_code(502);
-
-    echo json_encode([
-        "status" => "error",
-        "message" => "Gagal mengambil data Jikan API. Coba lagi nanti."
-    ]);
-
-    exit;
-}
-
-// ===============================
-// SIMPAN DATA DATABASE
-// ===============================
-$data = $result["data"];
-
-if ($type === "detail") {
-    $data = [$data];
-}
-
-$output = [];
-
-foreach ($data as $anime) {
-
-    $localId = saveAnime(
-        $conn,
-        $anime,
-        $columns
-    );
-
-    if ($localId) {
-
-        $output[] = [
-            "id" => $localId,
-            "mal_id" => (int)$anime["mal_id"],
-            "title" => $anime["title"] ?? "",
-            "image_url" =>
-                $anime["images"]["jpg"]["large_image_url"]
-                ?? $anime["images"]["jpg"]["image_url"]
-                ?? "",
-            "score" => $anime["score"] ?? null,
-            "synopsis" => $anime["synopsis"] ?? ""
-        ];
-    }
-}
-
-// Tambah kolom hanya jika belum ada (tidak menjalankan ALTER TABLE berulang kali)
-function ensureMalRatingSchema($conn) {
-    $tbl = mysqli_query($conn, "SHOW TABLES LIKE 'anime_list'");
-    if (!$tbl || mysqli_num_rows($tbl) === 0) return;
-
-    $columns = [
-        'rating'        => "ALTER TABLE anime_list ADD COLUMN rating DECIMAL(3,2) NOT NULL DEFAULT 8.00",
-        'prev_rating'   => "ALTER TABLE anime_list ADD COLUMN prev_rating DECIMAL(3,2) NULL DEFAULT NULL",
-        'mal_id'        => "ALTER TABLE anime_list ADD COLUMN mal_id INT NULL DEFAULT NULL",
-        'mal_synced_at' => "ALTER TABLE anime_list ADD COLUMN mal_synced_at DATETIME NULL DEFAULT NULL"
-    ];
-
-    foreach ($columns as $col => $sql) {
-        $check = mysqli_query($conn, "SHOW COLUMNS FROM anime_list LIKE '$col'");
-        if ($check && mysqli_num_rows($check) === 0) {
-            mysqli_query($conn, $sql);
-        }
-    }
-}
-
-ensureMalRatingSchema($conn);
-
-// Format data anime & hitung status naik/turun dari skor MyAnimeList sebelumnya
-function formatAnimeRow($row) {
-    $rating = (isset($row['rating']) && is_numeric($row['rating'])) ? (float)$row['rating'] : 8.00;
-    $prev   = (isset($row['prev_rating']) && $row['prev_rating'] !== null && is_numeric($row['prev_rating']))
-              ? (float)$row['prev_rating']
-              : $rating;
-
-    $diff = round($rating - $prev, 2);
-    $trend = ($diff > 0) ? 'up' : (($diff < 0) ? 'down' : 'same');
-
-    $row['rating']       = number_format($rating, 2, '.', '');
-    $row['prev_rating']  = number_format($prev, 2, '.', '');
-    $row['rating_trend'] = $trend;
-    $row['rating_diff']  = ($diff > 0 ? '+' : '') . number_format($diff, 2, '.', '');
-    return $row;
-}
-
-// Helper request ke Jikan API (MyAnimeList) dengan timeout singkat
-function fetchMalData($title, $malId = null) {
-    if (!empty($malId)) {
-        $url = "https://api.jikan.moe/v4/anime/" . intval($malId);
-    } else {
-        $url = "https://api.jikan.moe/v4/anime?q=" . urlencode($title) . "&limit=1";
-    }
-
-    $response = false;
-    if (function_exists('curl_init')) {
-        $ch = curl_init($url);
-        curl_setopt_array($ch, [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT        => 4,
-            CURLOPT_CONNECTTIMEOUT => 3,
-            CURLOPT_USERAGENT      => 'PicterAnime/1.0',
-            CURLOPT_SSL_VERIFYPEER => false
-        ]);
-        $response = curl_exec($ch);
-        curl_close($ch);
-    } else {
-        $ctx = stream_context_create([
-            'http' => [
-                'timeout' => 4,
-                'header'  => "User-Agent: PicterAnime/1.0\r\n"
-            ]
-        ]);
-        $response = @file_get_contents($url, false, $ctx);
-    }
-
-    if (!$response) return null;
-
-    $json = json_decode($response, true);
-    $item = !empty($malId) ? ($json['data'] ?? null) : ($json['data'][0] ?? null);
-
-    if (!$item || !isset($item['score']) || !is_numeric($item['score'])) {
-        return null;
-    }
-
-    return [
-        'mal_id' => intval($item['mal_id'] ?? $malId ?? 0),
-        'score'  => round((float)$item['score'], 2)
-    ];
-}
-
-$action = $_GET['action'] ?? $_POST['action'] ?? '';
-
 // ============================================================
-// 1. SINKRONISASI OTOMATIS SKOR DARI MYANIMELIST (BACKGROUND)
+// ROUTE 1: SINKRONISASI SKOR & STATUS MYANIMELIST
 // ============================================================
-if ($action === 'sync_mal') {
-    $force   = isset($_GET['force']) && $_GET['force'] === '1';
-    $animeId = intval($_GET['id'] ?? 0);
+$action = $_GET["action"] ?? "";
+
+if ($action === "sync_mal") {
+    $force   = isset($_GET["force"]) && $_GET["force"] === "1";
+    $animeId = isset($_GET["id"]) ? (int)$_GET["id"] : 0;
 
     if ($animeId > 0) {
         $where = "WHERE id = $animeId";
     } elseif ($force) {
-        $where = "ORDER BY id DESC LIMIT 5";
+        $where = "ORDER BY id DESC LIMIT 15";
     } else {
-        // Hanya sinkronkan anime yang belum pernah di-sync atau sudah lewat 6 jam
-        $where = "WHERE mal_synced_at IS NULL OR mal_synced_at < (NOW() - INTERVAL 6 HOUR) ORDER BY id DESC LIMIT 4";
+        $where = "WHERE status IS NULL OR status = '' OR mal_synced_at IS NULL OR mal_synced_at < (NOW() - INTERVAL 6 HOUR) ORDER BY id DESC LIMIT 5";
     }
 
-    $query  = mysqli_query($conn, "SELECT * FROM anime_list $where");
+    $res    = $conn->query("SELECT * FROM anime_list $where");
     $synced = [];
 
-    if ($query) {
-        while ($row = mysqli_fetch_assoc($query)) {
-            $id        = intval($row['id']);
-            $title     = trim($row['title'] ?? '');
-            $savedMal  = !empty($row['mal_id']) ? intval($row['mal_id']) : null;
-            $oldRating = (isset($row['rating']) && is_numeric($row['rating'])) ? (float)$row['rating'] : 8.00;
+    if ($res) {
+        while ($row = $res->fetch_assoc()) {
+            $id       = (int)$row["id"];
+            $title    = trim($row["title"] ?? "");
+            $savedMal = !empty($row["mal_id"]) ? (int)$row["mal_id"] : 0;
+            $oldScore = getEffectiveScore($row);
 
-            if (empty($title) && empty($savedMal)) continue;
+            $item = searchMalSmart($title, $savedMal);
 
-            $malInfo = fetchMalData($title, $savedMal);
+            if ($item) {
+                $newMalId  = (int)($item["mal_id"] ?? $savedMal);
+                $newScore  = (isset($item["score"]) && is_numeric($item["score"])) ? round((float)$item["score"], 2) : null;
+                $newStatus = !empty($item["status"]) ? $conn->real_escape_string($item["status"]) : "Ongoing";
+                $newType   = !empty($item["type"]) ? $conn->real_escape_string($item["type"]) : "TV";
 
-            if ($malInfo !== null) {
-                $newScore = $malInfo['score'];
-                $newMalId = $malInfo['mal_id'];
+                $extraSet = "status = '$newStatus', type = '$newType', ";
 
-                // Simpan prev_rating hanya jika skor MAL berubah dari skor tersimpan
-                if (abs($newScore - $oldRating) >= 0.01) {
-                    mysqli_query($conn, "UPDATE anime_list SET prev_rating = '$oldRating', rating = '$newScore', mal_id = '$newMalId', mal_synced_at = NOW() WHERE id = $id");
+                if ($newScore !== null && $newScore > 0) {
+                    $prevSql   = ($oldScore > 0 && abs($newScore - $oldScore) >= 0.01) ? "prev_rating = '$oldScore'," : "";
+                    $ratingSql = in_array("rating", $columns) ? "rating = '$newScore'," : "";
+                    $conn->query("UPDATE anime_list SET $extraSet $prevSql $ratingSql score = '$newScore', mal_id = '$newMalId', mal_synced_at = NOW() WHERE id = $id");
                 } else {
-                    mysqli_query($conn, "UPDATE anime_list SET mal_id = '$newMalId', mal_synced_at = NOW() WHERE id = $id");
-                }
-
-                $resNew   = mysqli_query($conn, "SELECT * FROM anime_list WHERE id = $id LIMIT 1");
-                if ($resNew && $updated = mysqli_fetch_assoc($resNew)) {
-                    $synced[] = formatAnimeRow($updated);
+                    $ratingSql = (in_array("rating", $columns) && $oldScore > 0) ? "rating = '$oldScore'," : "";
+                    $conn->query("UPDATE anime_list SET $extraSet $ratingSql mal_id = '$newMalId', mal_synced_at = NOW() WHERE id = $id");
                 }
             } else {
-                // Tandai waktu cek agar tidak terus mengulang judul yang tidak ditemukan di MAL
-                mysqli_query($conn, "UPDATE anime_list SET mal_synced_at = NOW() WHERE id = $id");
+                // Fallback jika judul tidak ditemukan di MAL anime: isi status default agar tag tetap tampil
+                $fallbackStatus = !empty($row["status"]) ? $conn->real_escape_string($row["status"]) : "Ongoing";
+                $fallbackType   = !empty($row["type"]) ? $conn->real_escape_string($row["type"]) : "TV";
+                $conn->query("UPDATE anime_list SET status = '$fallbackStatus', type = '$fallbackType', mal_synced_at = NOW() WHERE id = $id");
             }
 
-            // Jeda 0.35 detik agar aman dari rate-limit Jikan API (3 req/detik)
+            $updatedRes = $conn->query("SELECT * FROM anime_list WHERE id = $id LIMIT 1");
+            if ($updatedRes && $updatedRow = $updatedRes->fetch_assoc()) {
+                $synced[] = formatAnimeRow($updatedRow);
+            }
+
             usleep(350000);
         }
     }
 
     echo json_encode([
-        'status'       => 'success',
-        'synced_count' => count($synced),
-        'data'         => $synced
-    ]);
+        "status"       => "success",
+        "synced_count" => count($synced),
+        "data"         => $synced
+    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+    $conn->close();
     exit;
 }
 
 // ============================================================
-// 2. GET DETAIL ATAU DAFTAR ANIME
+// ROUTE 2: FETCH KATALOG JIKAN API
 // ============================================================
-if (isset($_GET['id'])) {
-    $id  = intval($_GET['id']);
-    $res = mysqli_query($conn, "SELECT * FROM anime_list WHERE id = $id LIMIT 1");
+$type = $_GET["type"] ?? "popular";
+$page = max(1, min((int)($_GET["page"] ?? 1), 100));
+$endpoint = "";
 
-    if ($res && mysqli_num_rows($res) > 0) {
-        echo json_encode([
-            'status' => 'success',
-            'data'   => formatAnimeRow(mysqli_fetch_assoc($res))
-        ]);
-    } else {
-        http_response_code(404);
-        echo json_encode(['status' => 'error', 'message' => 'Anime tidak ditemukan']);
-    }
+switch ($type) {
+    case "popular":
+        $endpoint = "top/anime?filter=bypopularity&page=$page&limit=24&sfw=true";
+        break;
+    case "latest":
+        $endpoint = "seasons/now?page=$page&limit=24&sfw=true";
+        break;
+    case "search":
+        $keyword = trim($_GET["q"] ?? "");
+        if ($keyword === "") {
+            http_response_code(400);
+            echo json_encode(["status" => "error", "message" => "Masukkan judul anime"]);
+            exit;
+        }
+        $endpoint = "anime?q=" . urlencode($keyword) . "&page=$page&limit=24&sfw=true";
+        break;
+    case "detail":
+        $malId = (int)($_GET["id"] ?? 0);
+        if ($malId <= 0) {
+            http_response_code(400);
+            echo json_encode(["status" => "error", "message" => "ID anime tidak valid"]);
+            exit;
+        }
+        $endpoint = "anime/$malId/full";
+        break;
+    default:
+        http_response_code(400);
+        echo json_encode(["status" => "error", "message" => "Jenis API tidak dikenal"]);
+        exit;
+}
+
+$result = getJikan($endpoint, 20);
+if (!$result) {
+    http_response_code(502);
+    echo json_encode(["status" => "error", "message" => "Gagal mengambil data Jikan API. Coba lagi nanti."]);
     exit;
 }
 
-$data = [];
-$res  = mysqli_query($conn, "SELECT * FROM anime_list ORDER BY id DESC");
-if ($res) {
-    while ($row = mysqli_fetch_assoc($res)) {
-        $data[] = formatAnimeRow($row);
+$data   = ($type === "detail") ? [$result["data"]] : $result["data"];
+$output = [];
+
+foreach ($data as $anime) {
+    $localId = saveAnime($conn, $anime, $columns);
+    if ($localId) {
+        $rowRes = $conn->query("SELECT * FROM anime_list WHERE id = $localId LIMIT 1");
+        $rowDb  = $rowRes ? $rowRes->fetch_assoc() : [];
+        $output[] = [
+            "id"        => $localId,
+            "mal_id"    => (int)$anime["mal_id"],
+            "title"     => $anime["title"] ?? "",
+            "image_url" => $anime["images"]["jpg"]["large_image_url"] ?? $anime["images"]["jpg"]["image_url"] ?? "",
+            "score"     => $rowDb["score"] ?? $anime["score"] ?? null,
+            "status"    => $rowDb["status"] ?? $anime["status"] ?? "Ongoing",
+            "synopsis"  => $anime["synopsis"] ?? ""
+        ];
     }
 }
 
-echo json_encode([
-    'status' => 'success',
-    'total'  => count($data),
-    'data'   => $data
-]);
-// ===============================
-// RESPONSE JSON
-// ===============================
 echo json_encode([
     "status" => "success",
-    "type" => $type,
-    "page" => $page,
-    "total" => count($output),
-    "data" => $output
+    "type"   => $type,
+    "page"   => $page,
+    "total"  => count($output),
+    "data"   => $output
 ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
 $conn->close();

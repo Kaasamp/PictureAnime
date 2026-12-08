@@ -19,12 +19,14 @@ $username_session = $_SESSION['username'] ?? $_SESSION['user'] ?? null;
 
 $userData = null;
 if (!empty($user_id)) {
-    $queryUser = mysqli_query($conn, "SELECT * FROM users WHERE id = '$user_id'");
+    $safeId = intval($user_id);
+    $queryUser = mysqli_query($conn, "SELECT * FROM users WHERE id = '$safeId'");
     if ($queryUser && mysqli_num_rows($queryUser) > 0) {
         $userData = mysqli_fetch_assoc($queryUser);
     }
 } elseif (!empty($username_session)) {
-    $queryUser = mysqli_query($conn, "SELECT * FROM users WHERE username = '$username_session'");
+    $safeSessUser = mysqli_real_escape_string($conn, $username_session);
+    $queryUser = mysqli_query($conn, "SELECT * FROM users WHERE username = '$safeSessUser'");
     if ($queryUser && mysqli_num_rows($queryUser) > 0) {
         $userData = mysqli_fetch_assoc($queryUser);
         $_SESSION['user_id'] = $userData['id'];
@@ -106,38 +108,59 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
         }
     }
 
-    // 5. Simpan Pengaturan Profil (Username & Upload Avatar)
+    // 5. Simpan Pengaturan Profil (Username & Upload Avatar ke assets/img/avatar/)
     if (isset($_POST['save_profile'])) {
-        $username_baru = mysqli_real_escape_string($conn, $_POST['username'] ?? '');
-        
+        $username_baru = mysqli_real_escape_string($conn, trim($_POST['username'] ?? ''));
+
         if (!empty($_FILES['avatar']['name'])) {
-            $target_dir = "assets/img/avatar/";
-            if (!is_dir($target_dir)) {
-                mkdir($target_dir, 0777, true);
-            }
-            
-            $file_extension = strtolower(pathinfo($_FILES["avatar"]["name"], PATHINFO_EXTENSION));
-            $allowed_extensions = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
-            
-            if (in_array($file_extension, $allowed_extensions)) {
-                $new_filename = "avatar_" . $current_id . "_" . time() . "." . $file_extension;
-                $target_file  = $target_dir . $new_filename;
-                
-                if (move_uploaded_file($_FILES["avatar"]["tmp_name"], $target_file)) {
-                    mysqli_query($conn, "UPDATE users SET avatar = '$target_file' WHERE id = '$current_id'");
+            if ($_FILES['avatar']['error'] === UPLOAD_ERR_OK) {
+                $target_dir = "assets/img/avatar/";
+                if (!is_dir($target_dir)) {
+                    mkdir($target_dir, 0777, true);
+                }
+
+                $file_extension = strtolower(pathinfo($_FILES["avatar"]["name"], PATHINFO_EXTENSION));
+                $allowed_extensions = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
+
+                if (in_array($file_extension, $allowed_extensions)) {
+                    $new_filename = "avatar_" . $current_id . "_" . time() . "." . $file_extension;
+                    $target_file  = $target_dir . $new_filename;
+
+                    if (move_uploaded_file($_FILES["avatar"]["tmp_name"], $target_file)) {
+                        // Hapus file avatar lama jika ada di folder lokal
+                        $oldAvatar = trim((string)($userData['avatar'] ?? ''));
+                        if ($oldAvatar !== '' && !preg_match('/^https?:\/\//i', $oldAvatar)) {
+                            $candidates = [
+                                $oldAvatar,
+                                $target_dir . basename($oldAvatar),
+                                "img/avatar/" . basename($oldAvatar)
+                            ];
+                            foreach ($candidates as $cand) {
+                                if (file_exists($cand) && is_file($cand)) {
+                                    @unlink($cand);
+                                    break;
+                                }
+                            }
+                        }
+
+                        $safeAvatarPath = mysqli_real_escape_string($conn, $target_file);
+                        mysqli_query($conn, "UPDATE users SET avatar = '$safeAvatarPath' WHERE id = '$current_id'");
+                    } else {
+                        $error_msg = "Gagal mengunggah foto profil ke folder assets/img/avatar/.";
+                    }
                 } else {
-                    $error_msg = "Gagal mengunggah foto profil.";
+                    $error_msg = "Format file tidak didukung! Gunakan JPG, JPEG, PNG, WEBP, atau GIF.";
                 }
             } else {
-                $error_msg = "Format file tidak didukung! Gunakan JPG, PNG, atau GIF.";
+                $error_msg = "Terjadi kesalahan saat mengunggah file (Kode: " . intval($_FILES['avatar']['error']) . ").";
             }
         }
-        
+
         if (!empty($username_baru)) {
             mysqli_query($conn, "UPDATE users SET username = '$username_baru' WHERE id = '$current_id'");
             $_SESSION['username'] = $username_baru;
         }
-        
+
         if (empty($error_msg)) {
             $success_msg = "Profil berhasil diperbarui!";
         }
@@ -511,7 +534,7 @@ $activeBorder = getActiveBorderData($conn, $userData);
                         </div>
 
                         <div>
-                            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">Ganti Foto / GIF Profil</label>
+                            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">Ganti Foto / GIF Profil (<code class="text-primaryNeon">assets/img/avatar/</code>)</label>
                             <input type="file" name="avatar" accept="image/png, image/jpeg, image/jpg, image/gif, image/webp" class="w-full bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl py-2.5 px-4 text-xs text-slate-500 dark:text-slate-400 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-primaryNeon file:text-white hover:file:bg-primaryNeon/90 file:cursor-pointer">
                         </div>
 
