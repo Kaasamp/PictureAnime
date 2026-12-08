@@ -250,7 +250,9 @@ $featuredAnime = $animeList[0] ?? null;
                                     <span class="flex items-center gap-2.5"><i class="fa-solid fa-circle-dot w-4 text-primaryNeon"></i> Profil & Ganti Border</span>
                                     <span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold bg-primaryNeon/15 text-primaryNeon">Edit</span>
                                 </a>
-
+                                    <a href="favorites.php" class="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-pink-500 hover:bg-pink-500/10 transition-all">
+                                    <i class="fa-solid fa-heart w-4"></i> Anime Favorit
+                                </a>
                                 <?php if (strtolower($navUser['role'] ?? '') === 'admin'): ?>
                                     <a href="admin/index.php" class="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-amber-500 hover:bg-amber-500/10 transition-all">
                                         <i class="fa-solid fa-shield-halved w-4"></i> Dashboard Admin
