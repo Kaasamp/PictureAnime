@@ -3,21 +3,72 @@ session_start();
 require_once 'funtion.php';
 ensureBorderSchema($conn);
 
-// 1. Cek Data User Login, Rank, & Border Aktif
+// ==================== 1. HELPER FUNCTIONS ====================
+function tableExists($conn, $tableName) {
+    $safe = mysqli_real_escape_string($conn, $tableName);
+    $res  = mysqli_query($conn, "SHOW TABLES LIKE '$safe'");
+    return ($res && mysqli_num_rows($res) > 0);
+}
+
+function getAnimeStatusBadge($rawStatus) {
+    $s = strtolower(trim((string)$rawStatus));
+    if ($s === '') return ['label' => '', 'class' => 'hidden'];
+
+    if (strpos($s, 'ongoing') !== false || strpos($s, 'currently airing') !== false) {
+        return ['label' => 'Ongoing', 'class' => 'bg-emerald-500/90 text-white border-emerald-400/40'];
+    }
+    if (strpos($s, 'complet') !== false || strpos($s, 'finished') !== false || strpos($s, 'tamat') !== false) {
+        return ['label' => 'Completed', 'class' => 'bg-primaryNeon/90 text-white border-primaryNeon/40'];
+    }
+    return ['label' => htmlspecialchars($rawStatus), 'class' => 'bg-amber-500/90 text-white border-amber-400/40'];
+}
+
+function fetchAnimeApiCached($url, $cacheFile = 'cache_api_home.json', $ttl = 600) {
+    if (file_exists($cacheFile) && (time() - filemtime($cacheFile)) < $ttl) {
+        $cached = json_decode(file_get_contents($cacheFile), true);
+        if (is_array($cached)) return $cached;
+    }
+
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_FOLLOWLOCATION => true,
+        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_TIMEOUT        => 6,
+        CURLOPT_USERAGENT      => 'PicterAnime/1.0'
+    ]);
+    $res      = curl_exec($ch);
+    $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+
+    if ($res !== false && $httpCode === 200) {
+        $decoded = json_decode($res, true);
+        if (is_array($decoded)) {
+            @file_put_contents($cacheFile, json_encode($decoded));
+            return $decoded;
+        }
+    }
+
+    // Fallback ke cache lama jika API sedang gangguan
+    if (file_exists($cacheFile)) {
+        return json_decode(file_get_contents($cacheFile), true) ?? [];
+    }
+    return [];
+}
+
+// ==================== 2. CEK USER LOGIN & RANK ====================
 $navUser   = null;
 $navRank   = null;
 $navBorder = null;
 
-$sess_id   = $_SESSION['user_id'] ?? $_SESSION['id'] ?? null;
-$sess_user = $_SESSION['username'] ?? $_SESSION['user'] ?? null;
+$sessId   = $_SESSION['user_id'] ?? $_SESSION['id'] ?? null;
+$sessUser = $_SESSION['username'] ?? $_SESSION['user'] ?? null;
 
-if (!empty($sess_id)) {
-    $qNav = mysqli_query($conn, "SELECT * FROM users WHERE id = '" . intval($sess_id) . "' LIMIT 1");
-    if ($qNav && mysqli_num_rows($qNav) > 0) {
-        $navUser = mysqli_fetch_assoc($qNav);
-    }
-} elseif (!empty($sess_user)) {
-    $safeUser = mysqli_real_escape_string($conn, $sess_user);
+if (!empty($sessId)) {
+    $qNav = mysqli_query($conn, "SELECT * FROM users WHERE id = '" . intval($sessId) . "' LIMIT 1");
+    if ($qNav && mysqli_num_rows($qNav) > 0) $navUser = mysqli_fetch_assoc($qNav);
+} elseif (!empty($sessUser)) {
+    $safeUser = mysqli_real_escape_string($conn, $sessUser);
     $qNav = mysqli_query($conn, "SELECT * FROM users WHERE username = '$safeUser' LIMIT 1");
     if ($qNav && mysqli_num_rows($qNav) > 0) {
         $navUser = mysqli_fetch_assoc($qNav);
@@ -30,76 +81,53 @@ if ($navUser) {
     $navBorder = getActiveBorderData($conn, $navUser);
 }
 
-// Helper format label & warna tag Ongoing / Completed
-function getAnimeStatusBadge($rawStatus) {
-    $s = strtolower(trim((string)$rawStatus));
-    if ($s === '') {
-        return ['label' => '', 'class' => 'hidden'];
+// ==================== 3. AMBIL DATA DATABASE & API ====================
+// A. Anime dari Database Lokal
+$animeList = [];
+if (tableExists($conn, 'anime_list')) {
+    $qAnime = mysqli_query($conn, "SELECT * FROM anime_list ORDER BY id DESC");
+    while ($qAnime && $row = mysqli_fetch_assoc($qAnime)) {
+        $scoreVal  = (isset($row['score']) && is_numeric($row['score']) && (float)$row['score'] > 0) ? (float)$row['score'] : 0;
+        $ratingVal = (isset($row['rating']) && is_numeric($row['rating']) && (float)$row['rating'] > 0) ? (float)$row['rating'] : 0;
+        $r         = $scoreVal > 0 ? $scoreVal : $ratingVal;
+        $prev      = (isset($row['prev_rating']) && is_numeric($row['prev_rating'])) ? (float)$row['prev_rating'] : $r;
+
+        $row['rating']       = $r > 0 ? number_format($r, 1, '.', '') : 'N/A';
+        $row['rating_trend'] = ($r > $prev) ? 'up' : (($r < $prev) ? 'down' : 'same');
+        $row['detail_url']   = 'detail.php?id=' . intval($row['id']);
+        $animeList[]         = $row;
     }
-    if (strpos($s, 'ongoing') !== false || strpos($s, 'currently airing') !== false) {
-        return [
-            'label' => 'Ongoing',
-            'class' => 'bg-emerald-500/90 text-white border-emerald-400/40'
-        ];
-    }
-    if (strpos($s, 'complet') !== false || strpos($s, 'finished') !== false || strpos($s, 'tamat') !== false) {
-        return [
-            'label' => 'Completed',
-            'class' => 'bg-primaryNeon/90 text-white border-primaryNeon/40'
-        ];
-    }
-    return [
-        'label' => htmlspecialchars($rawStatus),
-        'class' => 'bg-amber-500/90 text-white border-amber-400/40'
+}
+
+// B. Anime Ongoing dari API Sanka Vollerei
+$apiData        = fetchAnimeApiCached('https://www.sankavollerei.web.id/anime/home');
+$apiOngoingRaw  = $apiData['data']['ongoing']['animeList'] ?? [];
+$apiAnimeList   = [];
+
+foreach ($apiOngoingRaw as $item) {
+    $slug = $item['animeId'] ?? '';
+    if ($slug === '') continue;
+
+    $apiAnimeList[] = [
+        'id'           => $slug,
+        'title'        => $item['title'] ?? 'Tanpa Judul',
+        'image_url'    => $item['poster'] ?? 'https://placehold.co/300x420/131b2e/8b5cf6?text=PicterAnime',
+        'status'       => 'Ongoing',
+        'rating'       => 'Sub Indo',
+        'rating_trend' => 'same',
+        'type'         => !empty($item['episodes']) ? 'Ep ' . $item['episodes'] : ($item['releaseDay'] ?? 'TV'),
+        'synopsis'     => 'Jadwal rilis setiap hari ' . ($item['releaseDay'] ?? '-') . '. Update terbaru: ' . ($item['latestReleaseDate'] ?? 'Baru saja') . '.',
+        'detail_url'   => 'detail.php?slug=' . urlencode($slug),
+        'is_api'       => true
     ];
 }
 
-// 2. Ambil Daftar Anime LANGSUNG dari Database
-$animeList = [];
-$tblAnime  = mysqli_query($conn, "SHOW TABLES LIKE 'anime_list'");
-if ($tblAnime && mysqli_num_rows($tblAnime) > 0) {
-    $qAnime = mysqli_query($conn, "SELECT * FROM anime_list ORDER BY id DESC");
-    if ($qAnime) {
-        while ($row = mysqli_fetch_assoc($qAnime)) {
-            $r = 0;
-            if (isset($row['score']) && is_numeric($row['score']) && (float)$row['score'] > 0) {
-                $r = (float)$row['score'];
-            } elseif (isset($row['rating']) && is_numeric($row['rating']) && (float)$row['rating'] > 0 && (float)$row['rating'] != 8.00) {
-                $r = (float)$row['rating'];
-            } elseif (isset($row['rating']) && is_numeric($row['rating']) && (float)$row['rating'] > 0) {
-                $r = (float)$row['rating'];
-            }
+// C. Genre & Riwayat Tontonan
+$genres       = tableExists($conn, 'genres') ? getAllGenres() : [];
+$watchHistory = ($navUser && tableExists($conn, 'watch_history')) ? getWatchHistory($conn, $navUser['id'], 4) : [];
 
-            $prev = (isset($row['prev_rating']) && $row['prev_rating'] !== null && is_numeric($row['prev_rating']))
-                    ? (float)$row['prev_rating']
-                    : $r;
-
-            $row['rating']       = $r > 0 ? number_format($r, 1, '.', '') : 'N/A';
-            $row['prev_rating']  = $prev > 0 ? number_format($prev, 1, '.', '') : 'N/A';
-            $row['rating_trend'] = ($r > $prev) ? 'up' : (($r < $prev) ? 'down' : 'same');
-            $animeList[] = $row;
-        }
-    }
-}
-
-// 3. Ambil Daftar Genre
-$genres   = [];
-$tblGenre = mysqli_query($conn, "SHOW TABLES LIKE 'genres'");
-if ($tblGenre && mysqli_num_rows($tblGenre) > 0) {
-    $genres = getAllGenres();
-}
-
-// 4. Ambil Riwayat Tontonan User
-$watchHistory = [];
-if ($navUser) {
-    $tblHistory = mysqli_query($conn, "SHOW TABLES LIKE 'watch_history'");
-    if ($tblHistory && mysqli_num_rows($tblHistory) > 0) {
-        $watchHistory = getWatchHistory($conn, $navUser['id'], 4);
-    }
-}
-
-// Anime Unggulan untuk Hero Banner
-$featuredAnime = $animeList[0] ?? null;
+// D. Hero Banner (Prioritas DB, jika kosong pakai API)
+$featuredAnime = $animeList[0] ?? $apiAnimeList[0] ?? null;
 ?>
 <!DOCTYPE html>
 <html lang="id" class="dark">
@@ -108,11 +136,7 @@ $featuredAnime = $animeList[0] ?? null;
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>PicterAnime - Streaming Anime Sub Indo</title>
     <script>
-        if (localStorage.getItem('theme') === 'light') {
-            document.documentElement.classList.remove('dark');
-        } else {
-            document.documentElement.classList.add('dark');
-        }
+        document.documentElement.classList.toggle('dark', localStorage.getItem('theme') !== 'light');
     </script>
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
@@ -181,27 +205,21 @@ $featuredAnime = $animeList[0] ?? null;
 
             <!-- Search Bar + Theme Toggle + Profil Border -->
             <div class="flex items-center gap-2.5 sm:gap-3">
-                
-                <!-- Live Search Input -->
                 <div class="relative hidden sm:block w-48 lg:w-64">
                     <input type="text" id="liveSearchInput" placeholder="Cari judul anime..." autocomplete="off"
                         class="w-full bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-full py-2 pl-9 pr-4 text-xs text-slate-900 dark:text-slate-200 focus:outline-none focus:border-primaryNeon transition-all">
                     <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
-                    
                     <div id="liveSearchResults" class="hidden absolute left-0 right-0 mt-2 bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden z-50 max-h-80 overflow-y-auto"></div>
                 </div>
 
-                <!-- Tombol Dark / Light Mode -->
                 <button id="themeToggleBtn" type="button" class="w-10 h-10 rounded-full bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-amber-400 hover:border-primaryNeon transition-all flex-shrink-0" title="Ganti Tema">
                     <i id="themeIcon" class="fa-solid fa-sun"></i>
                 </button>
 
-                <!-- Profil User + Border Dinamis -->
                 <?php if ($navUser && $navBorder): ?>
                     <div class="relative" id="profileMenuWrapper">
                         <button id="profileBtn" type="button" class="flex items-center gap-2.5 pl-1.5 pr-3 py-1 rounded-full bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:border-primaryNeon transition-all">
                             <?= renderAvatarWithFrame($navUser['avatar'] ?? '', $navUser['username'], $navBorder, 'sm', $navRank['gradient']); ?>
-                            
                             <div class="hidden sm:flex flex-col text-left">
                                 <span class="text-xs font-extrabold text-slate-800 dark:text-slate-100 max-w-[95px] truncate leading-tight">
                                     <?= htmlspecialchars($navUser['username']); ?>
@@ -213,11 +231,9 @@ $featuredAnime = $animeList[0] ?? null;
                             <i class="fa-solid fa-chevron-down text-[10px] text-slate-400"></i>
                         </button>
 
-                        <!-- Popup Dropdown Profil -->
                         <div id="profileDropdown" class="hidden absolute right-0 mt-3 w-72 bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl p-4 z-50">
                             <div class="flex items-center gap-3 pb-3.5 border-b border-slate-200 dark:border-slate-800">
                                 <?= renderAvatarWithFrame($navUser['avatar'] ?? '', $navUser['username'], $navBorder, 'md', $navRank['gradient']); ?>
-                                
                                 <div class="overflow-hidden flex-1">
                                     <p class="text-sm font-extrabold text-slate-900 dark:text-white truncate">
                                         <?= htmlspecialchars($navUser['username']); ?>
@@ -233,7 +249,6 @@ $featuredAnime = $animeList[0] ?? null;
                                 </div>
                             </div>
 
-                            <!-- Mini Progress XP -->
                             <div class="my-3 p-2.5 rounded-xl bg-slate-100 dark:bg-slate-900/80 border border-slate-200/70 dark:border-slate-800">
                                 <div class="flex justify-between text-[10px] font-bold mb-1">
                                     <span class="text-slate-500 dark:text-slate-400"><?= htmlspecialchars($navRank['title']); ?></span>
@@ -244,13 +259,12 @@ $featuredAnime = $animeList[0] ?? null;
                                 </div>
                             </div>
 
-                            <!-- Menu Link -->
                             <div class="flex flex-col gap-1 text-xs font-semibold">
                                 <a href="profile.php" class="flex items-center justify-between px-3 py-2.5 rounded-xl text-slate-700 dark:text-slate-200 hover:bg-primaryNeon/10 hover:text-primaryNeon transition-all">
                                     <span class="flex items-center gap-2.5"><i class="fa-solid fa-circle-dot w-4 text-primaryNeon"></i> Profil & Ganti Border</span>
                                     <span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold bg-primaryNeon/15 text-primaryNeon">Edit</span>
                                 </a>
-                                    <a href="favorites.php" class="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-pink-500 hover:bg-pink-500/10 transition-all">
+                                <a href="favorites.php" class="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-pink-500 hover:bg-pink-500/10 transition-all">
                                     <i class="fa-solid fa-heart w-4"></i> Anime Favorit
                                 </a>
                                 <?php if (strtolower($navUser['role'] ?? '') === 'admin'): ?>
@@ -258,7 +272,6 @@ $featuredAnime = $animeList[0] ?? null;
                                         <i class="fa-solid fa-shield-halved w-4"></i> Dashboard Admin
                                     </a>
                                 <?php endif; ?>
-
                                 <a href="logout.php" class="flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-red-500 hover:bg-red-500/10 transition-all">
                                     <i class="fa-solid fa-right-from-bracket w-4"></i> Keluar Akun
                                 </a>
@@ -270,7 +283,6 @@ $featuredAnime = $animeList[0] ?? null;
                         <i class="fa-solid fa-right-to-bracket"></i> Masuk
                     </a>
                 <?php endif; ?>
-
             </div>
         </div>
     </header>
@@ -280,11 +292,12 @@ $featuredAnime = $animeList[0] ?? null;
 
         <!-- HERO BANNER -->
         <?php if ($featuredAnime): 
-            $heroId     = intval($featuredAnime['id']);
-            $heroImg    = $featuredAnime['image_url'] ?? $featuredAnime['poster'] ?? $featuredAnime['cover'] ?? 'https://placehold.co/300x420/131b2e/8b5cf6?text=PicterAnime';
+            $heroId     = htmlspecialchars((string)$featuredAnime['id']);
+            $heroImg    = $featuredAnime['image_url'] ?? $featuredAnime['poster'] ?? 'https://placehold.co/300x420/131b2e/8b5cf6?text=PicterAnime';
             $heroRating = $featuredAnime['rating'];
             $heroTrend  = $featuredAnime['rating_trend'] ?? 'same';
             $heroBadge  = getAnimeStatusBadge($featuredAnime['status'] ?? '');
+            $heroUrl    = $featuredAnime['detail_url'] ?? 'detail.php?id=' . urlencode($heroId);
         ?>
         <section class="relative rounded-3xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-2xl bg-slate-900">
             <img src="<?= htmlspecialchars($heroImg); ?>" alt="" aria-hidden="true" class="absolute inset-0 w-full h-full object-cover opacity-35 scale-110 blur-2xl pointer-events-none">
@@ -292,8 +305,6 @@ $featuredAnime = $animeList[0] ?? null;
             <div class="absolute inset-0 bg-gradient-to-t from-darkBg via-transparent to-darkBg/40"></div>
 
             <div class="relative z-10 p-6 sm:p-10 flex flex-col-reverse md:flex-row items-center justify-between gap-6 md:gap-10">
-                
-                <!-- Info Anime (Kiri) -->
                 <div class="flex-1 text-center md:text-left">
                     <div class="inline-flex items-center gap-2 mb-3 flex-wrap justify-center md:justify-start">
                         <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-wider bg-primaryNeon/20 text-primaryNeon border border-primaryNeon/40">
@@ -310,35 +321,28 @@ $featuredAnime = $animeList[0] ?? null;
                     </p>
 
                     <div class="mt-6 flex flex-wrap items-center justify-center md:justify-start gap-3">
-                        <a href="detail.php?id=<?= $heroId; ?>" class="px-6 py-3 rounded-xl bg-gradient-to-r from-primaryNeon to-accentNeon hover:opacity-90 text-white text-xs font-extrabold shadow-lg shadow-primaryNeon/30 flex items-center gap-2 transition-all">
+                        <a href="<?= htmlspecialchars($heroUrl); ?>" class="px-6 py-3 rounded-xl bg-gradient-to-r from-primaryNeon to-accentNeon hover:opacity-90 text-white text-xs font-extrabold shadow-lg shadow-primaryNeon/30 flex items-center gap-2 transition-all">
                             <i class="fa-solid fa-play"></i> Tonton Sekarang
                         </a>
                     </div>
                 </div>
 
-                <!-- Poster Utuh + Badge Rating & Tag Status di Pojok Kiri Atas -->
-                <a href="detail.php?id=<?= $heroId; ?>" class="group relative w-44 sm:w-52 md:w-56 aspect-[3/4] rounded-2xl overflow-hidden border-2 border-white/15 shadow-2xl flex-shrink-0 bg-slate-950">
+                <a href="<?= htmlspecialchars($heroUrl); ?>" class="group relative w-44 sm:w-52 md:w-56 aspect-[3/4] rounded-2xl overflow-hidden border-2 border-white/15 shadow-2xl flex-shrink-0 bg-slate-950">
                     <div class="absolute top-2.5 left-2.5 right-2.5 z-20 flex items-center gap-1.5 flex-wrap pointer-events-none">
                         <div data-rating-badge="<?= $heroId; ?>" class="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-black/80 backdrop-blur-md border border-white/15 shadow-lg">
                             <i class="fa-solid fa-star text-amber-400 text-[10px]"></i>
                             <span class="rating-value text-[11px] font-black text-white tracking-tight"><?= htmlspecialchars($heroRating); ?></span>
                             <span class="rating-trend-icon text-[10px] font-black <?= $heroTrend === 'up' ? 'text-emerald-400' : ($heroTrend === 'down' ? 'text-rose-400' : 'text-slate-400'); ?>">
-                                <?php if ($heroTrend === 'up'): ?>
-                                    <i class="fa-solid fa-caret-up"></i>
-                                <?php elseif ($heroTrend === 'down'): ?>
-                                    <i class="fa-solid fa-caret-down"></i>
-                                <?php endif; ?>
+                                <?php if ($heroTrend === 'up'): ?><i class="fa-solid fa-caret-up"></i>
+                                <?php elseif ($heroTrend === 'down'): ?><i class="fa-solid fa-caret-down"></i><?php endif; ?>
                             </span>
                         </div>
-
                         <span data-status-badge="<?= $heroId; ?>" class="px-2 py-1 rounded-xl backdrop-blur-md border text-[10px] font-extrabold shadow-lg <?= $heroBadge['class']; ?>">
                             <?= $heroBadge['label']; ?>
                         </span>
                     </div>
-
                     <img src="<?= htmlspecialchars($heroImg); ?>" alt="<?= htmlspecialchars($featuredAnime['title'] ?? 'Featured'); ?>" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500">
                 </a>
-
             </div>
         </section>
         <?php endif; ?>
@@ -392,14 +396,68 @@ $featuredAnime = $animeList[0] ?? null;
         </section>
         <?php endif; ?>
 
-        <!-- DAFTAR ANIME TERBARU -->
+        <!-- ==================== DAFTAR ANIME ONGOING (API LIVE) ==================== -->
+        <?php if (!empty($apiAnimeList)): ?>
+        <section id="anime-api">
+            <div class="flex items-center justify-between mb-6">
+                <h2 class="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white flex items-center gap-2.5">
+                    <span class="w-8 h-8 rounded-xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center">
+                        <i class="fa-solid fa-bolt"></i>
+                    </span>
+                    Update Ongoing Terbaru
+                </h2>
+                <span class="text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                    Live Stream
+                </span>
+            </div>
+
+            <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5">
+                <?php foreach ($apiAnimeList as $apiItem): 
+                    $sBadge = getAnimeStatusBadge($apiItem['status']);
+                ?>
+                    <a href="<?= htmlspecialchars($apiItem['detail_url']); ?>" class="group bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 hover:border-primaryNeon rounded-2xl overflow-hidden shadow-md hover:shadow-xl hover:shadow-primaryNeon/10 hover:-translate-y-1 transition-all duration-300 flex flex-col">
+                        <div class="relative aspect-[3/4] overflow-hidden bg-slate-900">
+                            <div class="absolute top-2.5 left-2.5 right-2.5 z-20 flex items-center gap-1.5 flex-wrap">
+                                <span class="px-2 py-1 rounded-xl backdrop-blur-md border text-[10px] font-extrabold shadow-lg <?= $sBadge['class']; ?>">
+                                    <?= $sBadge['label']; ?>
+                                </span>
+                                <span class="px-2 py-1 rounded-xl bg-black/80 backdrop-blur-md border border-white/15 text-[10px] font-black text-amber-400 shadow-lg">
+                                    <?= htmlspecialchars($apiItem['type']); ?>
+                                </span>
+                            </div>
+
+                            <img src="<?= htmlspecialchars($apiItem['image_url']); ?>" alt="<?= htmlspecialchars($apiItem['title']); ?>" loading="lazy" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500">
+
+                            <div class="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                                <div class="w-12 h-12 rounded-full bg-primaryNeon text-white flex items-center justify-center shadow-lg shadow-primaryNeon/50">
+                                    <i class="fa-solid fa-play ml-0.5"></i>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="p-3.5 flex-grow flex flex-col justify-between">
+                            <h3 class="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white line-clamp-2 group-hover:text-primaryNeon transition-colors">
+                                <?= htmlspecialchars($apiItem['title']); ?>
+                            </h3>
+                            <div class="mt-2.5 pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400">
+                                <span>Sub Indo</span>
+                                <span class="text-primaryNeon font-bold">+25 EXP</span>
+                            </div>
+                        </div>
+                    </a>
+                <?php endforeach; ?>
+            </div>
+        </section>
+        <?php endif; ?>
+
+        <!-- ==================== DAFTAR ANIME KOLEKSI DATABASE ==================== -->
         <section id="daftar-anime">
             <div class="flex items-center justify-between mb-6">
                 <h2 class="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white flex items-center gap-2.5">
                     <span class="w-8 h-8 rounded-xl bg-primaryNeon/15 text-primaryNeon flex items-center justify-center">
                         <i class="fa-solid fa-film"></i>
                     </span>
-                    Daftar Anime Terbaru
+                    Koleksi Anime Pilihan
                 </h2>
             </div>
 
@@ -412,26 +470,17 @@ $featuredAnime = $animeList[0] ?? null;
                         $rTrend = $anime['rating_trend'] ?? 'same';
                         $sBadge = getAnimeStatusBadge($anime['status'] ?? '');
                     ?>
-                        <a href="detail.php?id=<?= $aid; ?>" class="group bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 hover:border-primaryNeon rounded-2xl overflow-hidden shadow-md hover:shadow-xl hover:shadow-primaryNeon/10 hover:-translate-y-1 transition-all duration-300 flex flex-col">
-                            
-                            <!-- Poster Wrapper -->
+                        <a href="<?= htmlspecialchars($anime['detail_url']); ?>" class="group bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 hover:border-primaryNeon rounded-2xl overflow-hidden shadow-md hover:shadow-xl hover:shadow-primaryNeon/10 hover:-translate-y-1 transition-all duration-300 flex flex-col">
                             <div class="relative aspect-[3/4] overflow-hidden bg-slate-900">
-                                
-                                <!-- RATING + TAG ONGOING / COMPLETED BERSEBELAHAN DI POJOK KIRI ATAS -->
                                 <div class="absolute top-2.5 left-2.5 right-2.5 z-20 flex items-center gap-1.5 flex-wrap">
                                     <div data-rating-badge="<?= $aid; ?>" class="flex items-center gap-1 px-2 py-1 rounded-xl bg-black/80 backdrop-blur-md border border-white/15 shadow-lg">
                                         <i class="fa-solid fa-star text-amber-400 text-[10px]"></i>
                                         <span class="rating-value text-[11px] font-black text-white tracking-tight"><?= htmlspecialchars($rVal); ?></span>
-                                        
                                         <span class="rating-trend-icon text-[10px] font-black <?= $rTrend === 'up' ? 'text-emerald-400' : ($rTrend === 'down' ? 'text-rose-400' : 'text-slate-400'); ?>">
-                                            <?php if ($rTrend === 'up'): ?>
-                                                <i class="fa-solid fa-caret-up"></i>
-                                            <?php elseif ($rTrend === 'down'): ?>
-                                                <i class="fa-solid fa-caret-down"></i>
-                                            <?php endif; ?>
+                                            <?php if ($rTrend === 'up'): ?><i class="fa-solid fa-caret-up"></i>
+                                            <?php elseif ($rTrend === 'down'): ?><i class="fa-solid fa-caret-down"></i><?php endif; ?>
                                         </span>
                                     </div>
-
                                     <span data-status-badge="<?= $aid; ?>" class="px-2 py-1 rounded-xl backdrop-blur-md border text-[10px] font-extrabold shadow-lg <?= $sBadge['class']; ?>">
                                         <?= $sBadge['label']; ?>
                                     </span>
@@ -446,7 +495,6 @@ $featuredAnime = $animeList[0] ?? null;
                                 </div>
                             </div>
 
-                            <!-- Info Judul & EXP -->
                             <div class="p-3.5 flex-grow flex flex-col justify-between">
                                 <h3 class="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-white line-clamp-2 group-hover:text-primaryNeon transition-colors">
                                     <?= htmlspecialchars($anime['title'] ?? 'Tanpa Judul'); ?>
@@ -462,7 +510,7 @@ $featuredAnime = $animeList[0] ?? null;
             <?php else: ?>
                 <div class="p-12 text-center bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 rounded-3xl">
                     <i class="fa-solid fa-ghost text-4xl text-slate-400 mb-3"></i>
-                    <p class="text-sm font-bold text-slate-700 dark:text-slate-300">Belum ada data anime yang tersedia.</p>
+                    <p class="text-sm font-bold text-slate-700 dark:text-slate-300">Belum ada data anime di database lokal.</p>
                 </div>
             <?php endif; ?>
         </section>
@@ -471,10 +519,7 @@ $featuredAnime = $animeList[0] ?? null;
 
     <!-- ==================== WIDGET CHAT GLOBAL MENGAMBANG ==================== -->
     <div id="globalChatWidget" class="fixed bottom-5 right-5 z-50 flex flex-col items-end">
-        
-        <!-- Panel Chat Popup -->
         <div id="globalChatPanel" class="hidden mb-3 w-[calc(100vw-2.5rem)] sm:w-96 h-[440px] bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl overflow-hidden flex flex-col">
-            <!-- Header Panel -->
             <div class="px-4 py-3.5 bg-gradient-to-r from-primaryNeon/15 to-accentNeon/15 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
                 <div class="flex items-center gap-2.5">
                     <span class="w-8 h-8 rounded-xl bg-primaryNeon text-white flex items-center justify-center text-xs shadow-md shadow-primaryNeon/30">
@@ -497,12 +542,10 @@ $featuredAnime = $animeList[0] ?? null;
                 </div>
             </div>
 
-            <!-- Isi Pesan -->
             <div id="widgetChatBox" class="flex-1 overflow-y-auto p-3.5 space-y-3">
                 <p id="widgetChatEmpty" class="text-center text-[11px] text-slate-400 py-8">Memuat obrolan...</p>
             </div>
 
-            <!-- Form Kirim -->
             <?php if ($navUser): ?>
                 <form id="widgetChatForm" class="p-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 flex items-center gap-2">
                     <input type="text" id="widgetChatInput" maxlength="500" placeholder="Ketik pesan..." autocomplete="off" required
@@ -518,20 +561,16 @@ $featuredAnime = $animeList[0] ?? null;
             <?php endif; ?>
         </div>
 
-        <!-- Tombol Bulat Pemicu Chat -->
         <button id="toggleChatBtn" type="button" class="h-12 px-4 rounded-full bg-gradient-to-r from-primaryNeon to-accentNeon hover:opacity-90 text-white text-xs font-extrabold shadow-xl shadow-primaryNeon/35 flex items-center gap-2 transition-all hover:scale-105">
             <i class="fa-solid fa-comments text-sm"></i>
             <span>Chat Global</span>
         </button>
     </div>
 
-    <!-- Footer -->
-    <?php if (file_exists('footer.php')): ?>
-        <?php include 'footer.php'; ?>
-    <?php endif; ?>
+    <?php if (file_exists('footer.php')) include 'footer.php'; ?>
 
     <script>
-        // 1. Sinkronisasi Rating & Tag Status di Latar Belakang
+        // 1. Sinkronisasi Rating MAL di Latar Belakang
         function formatStatusLabel(raw) {
             if (!raw) return { label: '', cls: 'hidden' };
             const s = raw.toLowerCase();
@@ -545,8 +584,7 @@ $featuredAnime = $animeList[0] ?? null;
         }
 
         function applyMalRatingUI(animeId, rating, trend, rawStatus) {
-            const badges = document.querySelectorAll(`[data-rating-badge="${animeId}"]`);
-            badges.forEach(badge => {
+            document.querySelectorAll(`[data-rating-badge="${animeId}"]`).forEach(badge => {
                 const valEl   = badge.querySelector('.rating-value');
                 const trendEl = badge.querySelector('.rating-trend-icon');
 
@@ -585,15 +623,13 @@ $featuredAnime = $animeList[0] ?? null;
                 .then(res => res.json())
                 .then(res => {
                     if (res.status === 'success' && Array.isArray(res.data)) {
-                        res.data.forEach(item => {
-                            applyMalRatingUI(item.id, item.score || item.rating, item.rating_trend, item.status);
-                        });
+                        res.data.forEach(item => applyMalRatingUI(item.id, item.score || item.rating, item.rating_trend, item.status));
                     }
                 })
                 .catch(() => {});
         });
 
-        // 2. Toggle Popup Dropdown Profil
+        // 2. Toggle Dropdown Profil
         const profileBtn = document.getElementById('profileBtn');
         const profileDropdown = document.getElementById('profileDropdown');
         const profileMenuWrapper = document.getElementById('profileMenuWrapper');
@@ -603,7 +639,6 @@ $featuredAnime = $animeList[0] ?? null;
                 e.stopPropagation();
                 profileDropdown.classList.toggle('hidden');
             });
-
             document.addEventListener('click', (e) => {
                 if (profileMenuWrapper && !profileMenuWrapper.contains(e.target)) {
                     profileDropdown.classList.add('hidden');
@@ -634,9 +669,7 @@ $featuredAnime = $animeList[0] ?? null;
                             searchResults.innerHTML = html;
                             searchResults.classList.remove('hidden');
                         })
-                        .catch(() => {
-                            searchResults.classList.add('hidden');
-                        });
+                        .catch(() => searchResults.classList.add('hidden'));
                 }, 250);
             });
 
@@ -653,24 +686,19 @@ $featuredAnime = $animeList[0] ?? null;
         const htmlEl = document.documentElement;
 
         function updateThemeIcon() {
-            if (htmlEl.classList.contains('dark')) {
-                themeIcon.classList.remove('fa-moon');
-                themeIcon.classList.add('fa-sun');
-            } else {
-                themeIcon.classList.remove('fa-sun');
-                themeIcon.classList.add('fa-moon');
-            }
+            const isDark = htmlEl.classList.contains('dark');
+            themeIcon.classList.toggle('fa-sun', isDark);
+            themeIcon.classList.toggle('fa-moon', !isDark);
         }
         updateThemeIcon();
 
         themeToggleBtn.addEventListener('click', () => {
             htmlEl.classList.toggle('dark');
-            const isDark = htmlEl.classList.contains('dark');
-            localStorage.setItem('theme', isDark ? 'dark' : 'light');
+            localStorage.setItem('theme', htmlEl.classList.contains('dark') ? 'dark' : 'light');
             updateThemeIcon();
         });
 
-        // 5. Widget Chat Global Mengambang
+        // 5. Widget Chat Global
         const toggleChatBtn   = document.getElementById('toggleChatBtn');
         const closeChatBtn    = document.getElementById('closeChatBtn');
         const globalChatPanel = document.getElementById('globalChatPanel');
@@ -723,32 +751,24 @@ $featuredAnime = $animeList[0] ?? null;
                 .catch(() => {});
         }
 
-        function openChatPanel() {
-            globalChatPanel.classList.remove('hidden');
-            if (!chatStarted) {
-                chatStarted = true;
-                loadWidgetChat();
-                setInterval(loadWidgetChat, 2500);
-            } else {
-                widgetChatBox.scrollTop = widgetChatBox.scrollHeight;
-            }
-            if (widgetChatInput) widgetChatInput.focus();
-        }
-
         if (toggleChatBtn && globalChatPanel) {
             toggleChatBtn.addEventListener('click', () => {
-                if (globalChatPanel.classList.contains('hidden')) {
-                    openChatPanel();
-                } else {
-                    globalChatPanel.classList.add('hidden');
+                const isHidden = globalChatPanel.classList.toggle('hidden');
+                if (!isHidden) {
+                    if (!chatStarted) {
+                        chatStarted = true;
+                        loadWidgetChat();
+                        setInterval(loadWidgetChat, 2500);
+                    } else {
+                        widgetChatBox.scrollTop = widgetChatBox.scrollHeight;
+                    }
+                    if (widgetChatInput) widgetChatInput.focus();
                 }
             });
         }
 
         if (closeChatBtn && globalChatPanel) {
-            closeChatBtn.addEventListener('click', () => {
-                globalChatPanel.classList.add('hidden');
-            });
+            closeChatBtn.addEventListener('click', () => globalChatPanel.classList.add('hidden'));
         }
 
         if (widgetChatForm && widgetChatInput) {
