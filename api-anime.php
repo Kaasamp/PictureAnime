@@ -2,6 +2,8 @@
 <?php
 header("Content-Type: application/json; charset=UTF-8");
 header("Access-Control-Allow-Origin: *");
+header("Access-Control-Allow-Methods: GET, OPTIONS");
+header("Access-Control-Allow-Headers: Content-Type");
 
 mysqli_report(MYSQLI_REPORT_OFF);
 
@@ -27,7 +29,7 @@ if ($conn->connect_error) {
 $conn->set_charset("utf8mb4");
 
 // ===============================
-// PERIKSA TABEL DAN KOLOM
+// PERIKSA TABEL
 // ===============================
 $tableCheck = $conn->query("SHOW TABLES LIKE 'anime_list'");
 
@@ -40,6 +42,7 @@ if (!$tableCheck || $tableCheck->num_rows === 0) {
     exit;
 }
 
+// Ambil kolom database
 $columns = [];
 $columnResult = $conn->query("SHOW COLUMNS FROM anime_list");
 
@@ -47,13 +50,15 @@ while ($column = $columnResult->fetch_assoc()) {
     $columns[] = $column["Field"];
 }
 
-// Tambahkan mal_id jika belum ada
+// Tambahkan mal_id otomatis
 if (!in_array("mal_id", $columns)) {
-    if (!$conn->query("ALTER TABLE anime_list ADD COLUMN mal_id BIGINT NULL")) {
+    if (!$conn->query(
+        "ALTER TABLE anime_list ADD COLUMN mal_id BIGINT NULL"
+    )) {
         http_response_code(500);
         echo json_encode([
             "status" => "error",
-            "message" => "Gagal menambahkan kolom mal_id: " . $conn->error
+            "message" => "Gagal menambahkan mal_id"
         ]);
         exit;
     }
@@ -61,31 +66,32 @@ if (!in_array("mal_id", $columns)) {
     $columns[] = "mal_id";
 }
 
-// Pastikan kolom utama tersedia
-if (!in_array("id", $columns) ||
-    !in_array("title", $columns) ||
-    !in_array("image_url", $columns)) {
-
-    http_response_code(500);
-    echo json_encode([
-        "status" => "error",
-        "message" => "Tabel anime_list harus memiliki kolom id, title, dan image_url"
-    ]);
-    exit;
+// Periksa kolom wajib
+foreach (["id", "title", "image_url"] as $required) {
+    if (!in_array($required, $columns)) {
+        http_response_code(500);
+        echo json_encode([
+            "status" => "error",
+            "message" => "Kolom $required tidak ditemukan"
+        ]);
+        exit;
+    }
 }
 
 // ===============================
-// AMBIL DATA DARI JIKAN API
+// FUNGSI REQUEST JIKAN API
 // ===============================
 function getJikan($endpoint) {
-    $url = "https://api.tenrai.org/v1/" . $endpoint;
+
+    $url = "https://api.jikan.moe/v4/" . $endpoint;
 
     if (function_exists("curl_init")) {
+
         $ch = curl_init($url);
 
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT => 20,
+            CURLOPT_TIMEOUT => 30,
             CURLOPT_CONNECTTIMEOUT => 10,
             CURLOPT_FOLLOWLOCATION => true,
             CURLOPT_USERAGENT => "PicterAnime/1.0"
@@ -93,21 +99,28 @@ function getJikan($endpoint) {
 
         $response = curl_exec($ch);
         $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+
         curl_close($ch);
 
         if ($response === false || $httpCode !== 200) {
             return false;
         }
+
     } else {
+
         $context = stream_context_create([
             "http" => [
                 "method" => "GET",
-                "timeout" => 20,
+                "timeout" => 30,
                 "header" => "User-Agent: PicterAnime/1.0\r\n"
             ]
         ]);
 
-        $response = @file_get_contents($url, false, $context);
+        $response = @file_get_contents(
+            $url,
+            false,
+            $context
+        );
 
         if ($response === false) {
             return false;
@@ -116,7 +129,10 @@ function getJikan($endpoint) {
 
     $json = json_decode($response, true);
 
-    if (!is_array($json) || !isset($json["data"])) {
+    if (
+        !is_array($json) ||
+        !isset($json["data"])
+    ) {
         return false;
     }
 
@@ -127,7 +143,11 @@ function getJikan($endpoint) {
 // SIMPAN / UPDATE ANIME
 // ===============================
 function saveAnime($conn, $anime, $columns) {
-    if (empty($anime["mal_id"]) || empty($anime["title"])) {
+
+    if (
+        empty($anime["mal_id"]) ||
+        empty($anime["title"])
+    ) {
         return false;
     }
 
@@ -135,7 +155,8 @@ function saveAnime($conn, $anime, $columns) {
 
     $title = $anime["title"];
 
-    $image = $anime["images"]["jpg"]["large_image_url"]
+    $image =
+        $anime["images"]["jpg"]["large_image_url"]
         ?? $anime["images"]["jpg"]["image_url"]
         ?? "";
 
@@ -162,74 +183,137 @@ function saveAnime($conn, $anime, $columns) {
         }
     }
 
-    // Cek apakah anime sudah ada
-    $check = $conn->query(
-        "SELECT id FROM anime_list WHERE mal_id = $malId LIMIT 1"
+    // Cek anime berdasarkan mal_id
+    $stmt = $conn->prepare(
+        "SELECT id FROM anime_list WHERE mal_id = ? LIMIT 1"
     );
 
-    if ($check && $check->num_rows > 0) {
-        $existing = $check->fetch_assoc();
+    if (!$stmt) {
+        return false;
+    }
+
+    $stmt->bind_param("i", $malId);
+    $stmt->execute();
+
+    $check = $stmt->get_result();
+    $existing = $check->fetch_assoc();
+
+    $stmt->close();
+
+    // ===============================
+    // UPDATE DATA LAMA
+    // ===============================
+    if ($existing) {
+
         $localId = (int)$existing["id"];
 
         $updates = [];
+        $updateValues = [];
 
         foreach ($fields as $field => $value) {
+
             if ($field === "mal_id") {
                 continue;
             }
 
-            if ($value === null) {
-                $updates[] = "`$field` = NULL";
-            } else {
-                $safeValue = $conn->real_escape_string((string)$value);
-                $updates[] = "`$field` = '$safeValue'";
-            }
+            $updates[] = "`$field` = ?";
+            $updateValues[] = $value;
         }
 
         if (!empty($updates)) {
-            $conn->query(
-                "UPDATE anime_list SET " .
-                implode(", ", $updates) .
-                " WHERE id = $localId"
+
+            $sql = "UPDATE anime_list SET "
+                . implode(", ", $updates)
+                . " WHERE id = ?";
+
+            $stmt = $conn->prepare($sql);
+
+            if (!$stmt) {
+                return false;
+            }
+
+            $types = "";
+
+            foreach ($updateValues as $value) {
+                $types .= is_numeric($value) && $value !== null
+                    ? "d"
+                    : "s";
+            }
+
+            $types .= "i";
+            $updateValues[] = $localId;
+
+            $stmt->bind_param(
+                $types,
+                ...$updateValues
             );
+
+            $stmt->execute();
+            $stmt->close();
         }
 
         return $localId;
     }
 
-    // Masukkan anime baru
+    // ===============================
+    // INSERT DATA BARU
+    // ===============================
     $fieldNames = [];
-    $fieldValues = [];
+    $placeholders = [];
+    $insertValues = [];
 
     foreach ($fields as $field => $value) {
-        $fieldNames[] = "`$field`";
 
-        if ($value === null) {
-            $fieldValues[] = "NULL";
-        } else {
-            $fieldValues[] = "'" .
-                $conn->real_escape_string((string)$value) . "'";
-        }
+        $fieldNames[] = "`$field`";
+        $placeholders[] = "?";
+        $insertValues[] = $value;
     }
 
-    $sql = "INSERT INTO anime_list (" .
-        implode(", ", $fieldNames) .
-        ") VALUES (" .
-        implode(", ", $fieldValues) .
-        ")";
+    $sql = "INSERT INTO anime_list ("
+        . implode(", ", $fieldNames)
+        . ") VALUES ("
+        . implode(", ", $placeholders)
+        . ")";
 
-    if (!$conn->query($sql)) {
+    $stmt = $conn->prepare($sql);
+
+    if (!$stmt) {
         return false;
     }
 
-    return (int)$conn->insert_id;
+    $types = "";
+
+    foreach ($insertValues as $value) {
+        $types .= is_numeric($value) && $value !== null
+            ? "d"
+            : "s";
+    }
+
+    $stmt->bind_param(
+        $types,
+        ...$insertValues
+    );
+
+    if (!$stmt->execute()) {
+        $stmt->close();
+        return false;
+    }
+
+    $localId = (int)$conn->insert_id;
+
+    $stmt->close();
+
+    return $localId;
 }
 
 // ===============================
 // PARAMETER API
 // ===============================
 $type = $_GET["type"] ?? "popular";
-$page = isset($_GET["page"]) ? (int)$_GET["page"] : 1;
+
+$page = isset($_GET["page"])
+    ? (int)$_GET["page"]
+    : 1;
 
 $page = max(1, min($page, 100));
 
@@ -238,69 +322,93 @@ $endpoint = "";
 switch ($type) {
 
     case "popular":
-        $endpoint = "top/anime?filter=bypopularity&page=$page&limit=24&sfw=true";
+
+        $endpoint =
+            "top/anime?filter=bypopularity"
+            . "&page=$page&limit=24&sfw=true";
+
         break;
 
     case "latest":
-        $endpoint = "seasons/now?page=$page&limit=24&sfw=true";
+
+        $endpoint =
+            "seasons/now?page=$page&limit=24&sfw=true";
+
         break;
 
     case "search":
+
         $keyword = trim($_GET["q"] ?? "");
 
         if ($keyword === "") {
             http_response_code(400);
+
             echo json_encode([
                 "status" => "error",
                 "message" => "Masukkan judul anime"
             ]);
+
             exit;
         }
 
-        $endpoint = "anime?q=" . urlencode($keyword) .
-            "&page=$page&limit=24&sfw=true";
+        $endpoint =
+            "anime?q=" . urlencode($keyword)
+            . "&page=$page&limit=24&sfw=true";
+
         break;
 
     case "detail":
-        $malId = isset($_GET["id"]) ? (int)$_GET["id"] : 0;
+
+        $malId = isset($_GET["id"])
+            ? (int)$_GET["id"]
+            : 0;
 
         if ($malId <= 0) {
             http_response_code(400);
+
             echo json_encode([
                 "status" => "error",
                 "message" => "ID anime tidak valid"
             ]);
+
             exit;
         }
 
         $endpoint = "anime/$malId/full";
+
         break;
 
     default:
+
         http_response_code(400);
+
         echo json_encode([
             "status" => "error",
             "message" => "Jenis API tidak dikenal"
         ]);
+
         exit;
 }
 
 // ===============================
-// REQUEST JIKAN
+// REQUEST API
 // ===============================
 $result = getJikan($endpoint);
 
 if (!$result) {
+
     http_response_code(502);
+
     echo json_encode([
         "status" => "error",
-        "message" => "Gagal mengambil data dari Jikan API. Coba lagi nanti."
+        "message" => "Gagal mengambil data Jikan API. Coba lagi nanti."
     ]);
+
     exit;
 }
 
 // ===============================
-// SIMPAN DATA KE DATABASE
+// SIMPAN DATA DATABASE
 // ===============================
 $data = $result["data"];
 
@@ -311,16 +419,23 @@ if ($type === "detail") {
 $output = [];
 
 foreach ($data as $anime) {
-    $localId = saveAnime($conn, $anime, $columns);
+
+    $localId = saveAnime(
+        $conn,
+        $anime,
+        $columns
+    );
 
     if ($localId) {
+
         $output[] = [
             "id" => $localId,
             "mal_id" => (int)$anime["mal_id"],
             "title" => $anime["title"] ?? "",
             "image_url" =>
-                $anime["images"]["jpg"]["large_image_url"] ??
-                $anime["images"]["jpg"]["image_url"] ?? "",
+                $anime["images"]["jpg"]["large_image_url"]
+                ?? $anime["images"]["jpg"]["image_url"]
+                ?? "",
             "score" => $anime["score"] ?? null,
             "synopsis" => $anime["synopsis"] ?? ""
         ];
@@ -339,8 +454,4 @@ echo json_encode([
 ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
 $conn->close();
-<<<<<<< HEAD
 ?>
-=======
-?>
->>>>>>> 0fb236b99da80a81bdf79d448423a593d6adee25
