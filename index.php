@@ -512,11 +512,10 @@ $genres_list = getAllGenres();
     </script>
 
 
-<script>
-// Memuat anime populer otomatis dari API Picter Anime
+
+// Memuat katalog anime otomatis dari AnimeDoc
 document.addEventListener("DOMContentLoaded", async function () {
     const grid = document.getElementById("animeGrid");
-
     if (!grid) return;
 
     grid.innerHTML = `
@@ -527,36 +526,60 @@ document.addEventListener("DOMContentLoaded", async function () {
     `;
 
     function escapeHTML(value) {
-        return String(value ?? "").replace(/[&<>"']/g, function(char) {
-            return {
-                "&": "&amp;",
-                "<": "&lt;",
-                ">": "&gt;",
-                '"': "&quot;",
-                "'": "&#039;"
-            }[char];
-        });
+        return String(value ?? "").replace(/[&<>"']/g, char => ({
+            "&": "&amp;",
+            "<": "&lt;",
+            ">": "&gt;",
+            '"': "&quot;",
+            "'": "&#039;"
+        })[char]);
     }
 
     try {
-        const response = await fetch("api-anime.php?type=popular&page=1");
-        const result = await response.json();
+        const response = await fetch("api-anime.php", {
+            method: "GET",
+            headers: {
+                "Accept": "application/json"
+            },
+            cache: "no-store"
+        });
 
-        if (result.status !== "success" || !result.data.length) {
-            throw new Error(result.message || "Data anime kosong");
+        const raw = await response.text();
+
+        let result;
+
+        try {
+            result = JSON.parse(raw);
+        } catch (e) {
+            console.error("Respons PHP bukan JSON:", raw);
+            throw new Error(
+                "PHP mengirim error HTML. Periksa pesan error di Console."
+            );
+        }
+
+        if (!response.ok) {
+            throw new Error(result.message || "HTTP " + response.status);
+        }
+
+        if (!result.success) {
+            throw new Error(result.message || "API gagal mengambil data.");
+        }
+
+        const animeList = result.data?.anime;
+
+        if (!Array.isArray(animeList) || animeList.length === 0) {
+            throw new Error("Daftar anime kosong dari API.");
         }
 
         grid.innerHTML = "";
 
-        result.data.forEach(anime => {
-            const card = document.createElement("a");
-
-            card.href = "detail.php?id=" + encodeURIComponent(anime.id);
+        animeList.forEach(anime => {
+            const card = document.createElement("div");
 
             card.className =
-                "anime-card group bg-cardBg rounded-2xl overflow-hidden " +
-                "border border-slate-800/80 shadow-lg hover:shadow-primaryNeon/20 " +
-                "hover:border-primaryNeon/50 transition-all duration-300 flex flex-col";
+                "anime-card group bg-white dark:bg-cardBg rounded-2xl " +
+                "overflow-hidden border border-slate-200 dark:border-slate-800 " +
+                "shadow-md hover:border-primaryNeon/50 transition-all flex flex-col";
 
             const title = escapeHTML(anime.title);
             const image = escapeHTML(anime.image_url);
@@ -571,24 +594,19 @@ document.addEventListener("DOMContentLoaded", async function () {
                         class="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500"
                         onerror="this.src='https://placehold.co/300x400/131b2e/ffffff?text=No+Image'">
 
-                    <div class="absolute top-3 left-3 bg-darkBg/80 backdrop-blur-md px-2.5 py-1 rounded-lg text-xs font-bold text-amber-400 border border-slate-700 flex items-center gap-1">
-                        <i class="fa-solid fa-star"></i>
-                        ${score}
+                    <div class="absolute top-3 left-3 bg-darkBg/80 px-2.5 py-1 rounded-lg text-xs font-bold text-amber-400 border border-slate-700">
+                        <i class="fa-solid fa-star"></i> ${score}
                     </div>
                 </div>
 
-                <div class="p-4 flex flex-col flex-grow justify-between">
-                    <div>
-                        <div class="text-xs text-primaryNeon font-semibold mb-1 truncate">
-                            Jikan Anime
-                        </div>
-
-                        <h3 class="font-bold text-slate-100 group-hover:text-primaryNeon transition-colors line-clamp-2">
-                            ${title}
-                        </h3>
+                <div class="p-4 flex flex-col flex-grow">
+                    <div class="text-xs text-primaryNeon font-semibold mb-1">
+                        AnimeDoc
                     </div>
-
-                    <span class="text-xs text-slate-400 mt-2">
+                    <h3 class="font-bold text-slate-900 dark:text-slate-100 line-clamp-2">
+                        ${title}
+                    </h3>
+                    <span class="text-xs text-slate-500 mt-2">
                         Detail Anime
                     </span>
                 </div>
@@ -605,7 +623,7 @@ document.addEventListener("DOMContentLoaded", async function () {
                 <i class="fa-solid fa-triangle-exclamation text-2xl mb-3"></i>
                 <p>Gagal memuat anime otomatis.</p>
                 <p class="text-xs text-slate-400 mt-2">
-                    Periksa koneksi internet dan API.
+                    ${escapeHTML(error.message)}
                 </p>
                 <button onclick="location.reload()"
                     class="mt-4 px-5 py-2 bg-primaryNeon text-white rounded-lg">
@@ -615,7 +633,7 @@ document.addEventListener("DOMContentLoaded", async function () {
         `;
     }
 });
-</script>
+
 
 <?php include 'footer.php'; ?>
 
