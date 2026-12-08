@@ -37,55 +37,89 @@ if (!$userData) {
 }
 
 $success_msg = "";
-$error_msg = "";
+$error_msg   = "";
+$current_id  = $userData['id'];
+$isAdmin     = (strtolower($userData['role'] ?? '') === 'admin');
+$allRanks    = getRankList();
+$current_xp  = (int)($userData['xp'] ?? 0);
+$rankData    = getUserRankData($current_xp);
 
-// Jika tombol simpan ditekan
+// Handle Form Submit
 if ($_SERVER['REQUEST_METHOD'] == 'POST') {
-    $username_baru = mysqli_real_escape_string($conn, $_POST['username'] ?? '');
-    $current_id = $userData['id'];
     
-    // Handle Upload Avatar / GIF
-    if (!empty($_FILES['avatar']['name'])) {
-        $target_dir = "assets/img/avatar/";
-        if (!is_dir($target_dir)) {
-            mkdir($target_dir, 0777, true);
-        }
-        
-        $file_extension = strtolower(pathinfo($_FILES["avatar"]["name"], PATHINFO_EXTENSION));
-        $allowed_extensions = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
-        
-        if (in_array($file_extension, $allowed_extensions)) {
-            $new_filename = "avatar_" . $current_id . "_" . time() . "." . $file_extension;
-            $target_file = $target_dir . $new_filename;
-            
-            if (move_uploaded_file($_FILES["avatar"]["tmp_name"], $target_file)) {
-                $avatar_path = $target_file;
-                mysqli_query($conn, "UPDATE users SET avatar = '$avatar_path' WHERE id = '$current_id'");
-            } else {
-                $error_msg = "Gagal mengunggah foto profil.";
+    // 1. Fitur Khusus Admin: Klik langsung kartu rank untuk ganti instan
+    if (isset($_POST['quick_rank']) && $isAdmin) {
+        $targetRank = $_POST['quick_rank'];
+        foreach ($allRanks as $r) {
+            if ($r['rank'] === $targetRank) {
+                $newXp    = (int)$r['min_xp'];
+                $newLevel = mysqli_real_escape_string($conn, "Rank " . $r['rank'] . " - " . $r['title']);
+                mysqli_query($conn, "UPDATE users SET xp = '$newXp', level = '$newLevel' WHERE id = '$current_id'");
+                $success_msg = "Mode Admin: Rank berhasil diubah ke Rank " . htmlspecialchars($r['rank']) . " (" . htmlspecialchars($r['title']) . ")!";
+                break;
             }
-        } else {
-            $error_msg = "Format file tidak didukung! Gunakan JPG, PNG, atau GIF.";
         }
     }
-    
-    // Update username
-    if (!empty($username_baru)) {
-        mysqli_query($conn, "UPDATE users SET username = '$username_baru' WHERE id = '$current_id'");
-        $_SESSION['username'] = $username_baru;
-    }
-    
-    if (empty($error_msg)) {
-        $success_msg = "Profil berhasil diperbarui!";
-        $queryUser = mysqli_query($conn, "SELECT * FROM users WHERE id = '$current_id'");
-        $userData = mysqli_fetch_assoc($queryUser);
-    }
-}
 
-// Hitung Rank User berdasarkan XP dari database
-$current_xp = (int)($userData['xp'] ?? 0);
-$rankData   = getUserRankData($current_xp);
-$allRanks   = getRankList();
+    // 2. Simpan Pengaturan Profil (Username, Avatar, & Rank Admin)
+    if (isset($_POST['save_profile'])) {
+        $username_baru = mysqli_real_escape_string($conn, $_POST['username'] ?? '');
+        
+        // Handle Upload Avatar / GIF
+        if (!empty($_FILES['avatar']['name'])) {
+            $target_dir = "assets/img/avatar/";
+            if (!is_dir($target_dir)) {
+                mkdir($target_dir, 0777, true);
+            }
+            
+            $file_extension = strtolower(pathinfo($_FILES["avatar"]["name"], PATHINFO_EXTENSION));
+            $allowed_extensions = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
+            
+            if (in_array($file_extension, $allowed_extensions)) {
+                $new_filename = "avatar_" . $current_id . "_" . time() . "." . $file_extension;
+                $target_file  = $target_dir . $new_filename;
+                
+                if (move_uploaded_file($_FILES["avatar"]["tmp_name"], $target_file)) {
+                    $avatar_path = $target_file;
+                    mysqli_query($conn, "UPDATE users SET avatar = '$avatar_path' WHERE id = '$current_id'");
+                } else {
+                    $error_msg = "Gagal mengunggah foto profil.";
+                }
+            } else {
+                $error_msg = "Format file tidak didukung! Gunakan JPG, PNG, atau GIF.";
+            }
+        }
+        
+        // Update username
+        if (!empty($username_baru)) {
+            mysqli_query($conn, "UPDATE users SET username = '$username_baru' WHERE id = '$current_id'");
+            $_SESSION['username'] = $username_baru;
+        }
+
+        // Update rank jika Admin mengubah pilihan di dropdown
+        if ($isAdmin && !empty($_POST['admin_rank']) && $_POST['admin_rank'] !== $rankData['rank']) {
+            $selectedRank = $_POST['admin_rank'];
+            foreach ($allRanks as $r) {
+                if ($r['rank'] === $selectedRank) {
+                    $newXp    = (int)$r['min_xp'];
+                    $newLevel = mysqli_real_escape_string($conn, "Rank " . $r['rank'] . " - " . $r['title']);
+                    mysqli_query($conn, "UPDATE users SET xp = '$newXp', level = '$newLevel' WHERE id = '$current_id'");
+                    break;
+                }
+            }
+        }
+        
+        if (empty($error_msg)) {
+            $success_msg = "Profil berhasil diperbarui!";
+        }
+    }
+
+    // Refresh data terbaru dari database
+    $queryUser  = mysqli_query($conn, "SELECT * FROM users WHERE id = '$current_id'");
+    $userData   = mysqli_fetch_assoc($queryUser);
+    $current_xp = (int)($userData['xp'] ?? 0);
+    $rankData   = getUserRankData($current_xp);
+}
 ?>
 <!DOCTYPE html>
 <html lang="id" class="dark">
@@ -120,8 +154,6 @@ $allRanks   = getRankList();
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
     <style>
         body { font-family: 'Inter', sans-serif; }
-        
-        /* Animasi kilauan bergerak pada progress bar XP */
         @keyframes shimmer {
             0% { transform: translateX(-100%); }
             100% { transform: translateX(200%); }
@@ -189,7 +221,7 @@ $allRanks   = getRankList();
                             <?php endif; ?>
                         </div>
 
-                        <!-- Mini Floating Rank Emblem di Pojok Bawah Avatar -->
+                        <!-- Mini Floating Rank Emblem -->
                         <div class="absolute -bottom-2 left-1/2 -translate-x-1/2 px-3.5 py-1 rounded-full bg-gradient-to-r <?= $rankData['gradient']; ?> text-white text-[11px] font-black tracking-widest shadow-lg border-2 border-white dark:border-cardBg flex items-center gap-1.5 whitespace-nowrap">
                             <i class="fa-solid <?= $rankData['icon']; ?> text-[10px]"></i>
                             <span>RANK <?= htmlspecialchars($rankData['rank']); ?></span>
@@ -203,7 +235,6 @@ $allRanks   = getRankList();
                     <div class="mt-6 p-4 rounded-2xl bg-slate-100/80 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800/90 backdrop-blur-md relative overflow-hidden">
                         <div class="flex items-center justify-between gap-3">
                             <div class="flex items-center gap-3 text-left">
-                                <!-- Ikon Emblem -->
                                 <div class="w-12 h-12 rounded-2xl bg-gradient-to-br <?= $rankData['gradient']; ?> flex items-center justify-center text-white text-xl shadow-lg <?= $rankData['glow']; ?> flex-shrink-0">
                                     <i class="fa-solid <?= $rankData['icon']; ?>"></i>
                                 </div>
@@ -224,7 +255,7 @@ $allRanks   = getRankList();
                             </div>
                         </div>
 
-                        <!-- Progress Bar XP dengan Kilauan Animasi -->
+                        <!-- Progress Bar XP -->
                         <div class="mt-4 pt-3 border-t border-slate-200/80 dark:border-slate-800">
                             <div class="flex justify-between items-center text-[11px] mb-1.5">
                                 <span class="font-semibold text-slate-500 dark:text-slate-400">Total EXP</span>
@@ -238,14 +269,12 @@ $allRanks   = getRankList();
                                 </span>
                             </div>
 
-                            <!-- Bar -->
                             <div class="w-full h-3 bg-slate-200 dark:bg-slate-950 rounded-full overflow-hidden p-0.5 border border-slate-300/70 dark:border-slate-800">
                                 <div class="relative h-full rounded-full bg-gradient-to-r <?= $rankData['gradient']; ?> transition-all duration-700 overflow-hidden" style="width: <?= $rankData['percent']; ?>%;">
                                     <div class="absolute inset-0 bg-gradient-to-r from-transparent via-white/40 to-transparent animate-shimmer"></div>
                                 </div>
                             </div>
 
-                            <!-- Keterangan Sisa XP -->
                             <div class="flex justify-between items-center mt-2 text-[10px]">
                                 <?php if ($rankData['next_rank'] !== 'MAX'): ?>
                                     <span class="text-slate-500 dark:text-slate-400">
@@ -283,61 +312,84 @@ $allRanks   = getRankList();
                                 </span>
                                 Hierarki Rank Nonton (F – SSS+)
                             </h3>
-                            <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Setiap menonton episode anime, kamu mendapatkan <strong class="text-primaryNeon">+25 EXP</strong> untuk naik peringkat.</p>
+                            <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                                <?php if ($isAdmin): ?>
+                                    <span class="text-primaryNeon font-bold"><i class="fa-solid fa-wand-magic-sparkles mr-1"></i>Mode Admin Aktif:</span> Klik kartu rank mana saja di bawah untuk mengganti rank kamu secara instan.
+                                <?php else: ?>
+                                    Setiap menonton episode anime, kamu mendapatkan <strong class="text-primaryNeon">+25 EXP</strong> untuk naik peringkat.
+                                <?php endif; ?>
+                            </p>
                         </div>
                     </div>
 
-                    <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
-                        <?php foreach ($allRanks as $r): 
-                            $isUnlocked = $current_xp >= $r['min_xp'];
-                            $isCurrent  = $rankData['rank'] === $r['rank'];
-                        ?>
-                            <div class="relative group rounded-2xl p-3.5 border transition-all duration-300 flex flex-col justify-between text-center overflow-hidden
-                                <?= $isCurrent 
-                                    ? 'bg-slate-100/90 dark:bg-slate-900 border-2 ' . $r['ring'] . ' shadow-lg ' . $r['glow'] . ' -translate-y-1' 
-                                    : ($isUnlocked 
-                                        ? 'bg-slate-50 dark:bg-slate-900/60 border-slate-200 dark:border-slate-800 hover:-translate-y-1 hover:border-slate-400 dark:hover:border-slate-600' 
-                                        : 'bg-slate-100/40 dark:bg-slate-950/50 border-slate-200/60 dark:border-slate-800/50 opacity-55'); ?>">
-                                
-                                <!-- Status Pill di Atas Kartu -->
-                                <div class="flex justify-center mb-2">
-                                    <?php if ($isCurrent): ?>
-                                        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider bg-primaryNeon text-white shadow-sm">
-                                            <span class="w-1.5 h-1.5 rounded-full bg-white animate-ping"></span> Aktif
-                                        </span>
-                                    <?php elseif ($isUnlocked): ?>
-                                        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10">
-                                            <i class="fa-solid fa-check text-[8px]"></i> Terbuka
-                                        </span>
-                                    <?php else: ?>
-                                        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold text-slate-400 bg-slate-500/10">
-                                            <i class="fa-solid fa-lock text-[8px]"></i> Terkunci
-                                        </span>
-                                    <?php endif; ?>
-                                </div>
-
-                                <!-- Ikon Emblem Mini -->
-                                <div class="w-10 h-10 mx-auto my-1 rounded-xl bg-gradient-to-br <?= $r['gradient']; ?> flex items-center justify-center text-white text-sm shadow-md <?= $isUnlocked ? $r['glow'] : 'grayscale'; ?>">
-                                    <i class="fa-solid <?= $r['icon']; ?>"></i>
-                                </div>
-
-                                <!-- Huruf Rank & Gelar -->
-                                <div class="mt-1.5">
-                                    <div class="text-base font-black tracking-tight <?= $isUnlocked ? 'bg-gradient-to-r ' . $r['gradient'] . ' bg-clip-text text-transparent' : 'text-slate-400'; ?>">
-                                        <?= $r['rank']; ?>
+                    <form method="POST" action="">
+                        <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
+                            <?php foreach ($allRanks as $r): 
+                                $isUnlocked = $current_xp >= $r['min_xp'];
+                                $isCurrent  = $rankData['rank'] === $r['rank'];
+                            ?>
+                                <?php if ($isAdmin): ?>
+                                    <!-- Admin: Kartu bisa diklik langsung sebagai tombol submit -->
+                                    <button type="submit" name="quick_rank" value="<?= htmlspecialchars($r['rank']); ?>" title="Klik untuk ganti ke Rank <?= htmlspecialchars($r['rank']); ?>"
+                                        class="relative group rounded-2xl p-3.5 border transition-all duration-300 flex flex-col justify-between text-center overflow-hidden cursor-pointer
+                                        <?= $isCurrent 
+                                            ? 'bg-slate-100/90 dark:bg-slate-900 border-2 ' . $r['ring'] . ' shadow-lg ' . $r['glow'] . ' -translate-y-1' 
+                                            : 'bg-slate-50 dark:bg-slate-900/70 border-slate-200 dark:border-slate-800 hover:-translate-y-1 hover:border-primaryNeon hover:shadow-md'; ?>">
+                                <?php else: ?>
+                                    <!-- Member Biasa: Tampilan Statis -->
+                                    <div class="relative group rounded-2xl p-3.5 border transition-all duration-300 flex flex-col justify-between text-center overflow-hidden
+                                        <?= $isCurrent 
+                                            ? 'bg-slate-100/90 dark:bg-slate-900 border-2 ' . $r['ring'] . ' shadow-lg ' . $r['glow'] . ' -translate-y-1' 
+                                            : ($isUnlocked 
+                                                ? 'bg-slate-50 dark:bg-slate-900/60 border-slate-200 dark:border-slate-800 hover:-translate-y-1 hover:border-slate-400 dark:hover:border-slate-600' 
+                                                : 'bg-slate-100/40 dark:bg-slate-950/50 border-slate-200/60 dark:border-slate-800/50 opacity-55'); ?>">
+                                <?php endif; ?>
+                                    
+                                    <!-- Status Pill di Atas Kartu -->
+                                    <div class="flex justify-center w-full mb-2">
+                                        <?php if ($isCurrent): ?>
+                                            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider bg-primaryNeon text-white shadow-sm">
+                                                <span class="w-1.5 h-1.5 rounded-full bg-white animate-ping"></span> Aktif
+                                            </span>
+                                        <?php elseif ($isAdmin): ?>
+                                            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold text-primaryNeon bg-primaryNeon/10 group-hover:bg-primaryNeon group-hover:text-white transition-colors">
+                                                <i class="fa-solid fa-bolt text-[8px]"></i> Pilih
+                                            </span>
+                                        <?php elseif ($isUnlocked): ?>
+                                            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-500/10">
+                                                <i class="fa-solid fa-check text-[8px]"></i> Terbuka
+                                            </span>
+                                        <?php else: ?>
+                                            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-bold text-slate-400 bg-slate-500/10">
+                                                <i class="fa-solid fa-lock text-[8px]"></i> Terkunci
+                                            </span>
+                                        <?php endif; ?>
                                     </div>
-                                    <div class="text-[10px] font-semibold text-slate-600 dark:text-slate-300 truncate mt-0.5" title="<?= $r['title']; ?>">
-                                        <?= $r['title']; ?>
-                                    </div>
-                                </div>
 
-                                <!-- Syarat XP -->
-                                <div class="mt-2.5 pt-2 border-t border-slate-200/70 dark:border-slate-800/80 text-[10px] font-extrabold <?= $isUnlocked ? 'text-amber-500 dark:text-amber-400' : 'text-slate-400'; ?>">
-                                    <?= number_format($r['min_xp']); ?> XP
-                                </div>
-                            </div>
-                        <?php endforeach; ?>
-                    </div>
+                                    <!-- Ikon Emblem Mini -->
+                                    <div class="w-10 h-10 mx-auto my-1 rounded-xl bg-gradient-to-br <?= $r['gradient']; ?> flex items-center justify-center text-white text-sm shadow-md <?= ($isUnlocked || $isAdmin) ? $r['glow'] : 'grayscale'; ?>">
+                                        <i class="fa-solid <?= $r['icon']; ?>"></i>
+                                    </div>
+
+                                    <!-- Huruf Rank & Gelar -->
+                                    <div class="mt-1.5 w-full">
+                                        <div class="text-base font-black tracking-tight <?= ($isUnlocked || $isAdmin) ? 'bg-gradient-to-r ' . $r['gradient'] . ' bg-clip-text text-transparent' : 'text-slate-400'; ?>">
+                                            <?= $r['rank']; ?>
+                                        </div>
+                                        <div class="text-[10px] font-semibold text-slate-600 dark:text-slate-300 truncate mt-0.5" title="<?= $r['title']; ?>">
+                                            <?= $r['title']; ?>
+                                        </div>
+                                    </div>
+
+                                    <!-- Syarat XP -->
+                                    <div class="mt-2.5 pt-2 w-full border-t border-slate-200/70 dark:border-slate-800/80 text-[10px] font-extrabold <?= ($isUnlocked || $isAdmin) ? 'text-amber-500 dark:text-amber-400' : 'text-slate-400'; ?>">
+                                        <?= number_format($r['min_xp']); ?> XP
+                                    </div>
+
+                                <?= $isAdmin ? '</button>' : '</div>'; ?>
+                            <?php endforeach; ?>
+                        </div>
+                    </form>
                 </div>
 
                 <!-- Form Pengaturan Profil -->
@@ -356,8 +408,23 @@ $allRanks   = getRankList();
                                 <input type="text" name="username" value="<?= htmlspecialchars($userData['username'] ?? ''); ?>" class="w-full bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl py-3 px-4 text-sm text-slate-900 dark:text-slate-200 focus:outline-none focus:border-primaryNeon" required>
                             </div>
 
-                          
                         </div>
+
+                        <?php if ($isAdmin): ?>
+                        <!-- Dropdown Pilih Rank Khusus Admin -->
+                        <div>
+                            <label class="block text-xs font-semibold text-primaryNeon mb-2 flex items-center gap-1.5">
+                                <i class="fa-solid fa-crown"></i> Ubah Rank Bebas (Khusus Admin)
+                            </label>
+                            <select name="admin_rank" class="w-full bg-slate-100 dark:bg-slate-900 border border-primaryNeon/50 rounded-xl py-3 px-4 text-sm font-semibold text-slate-900 dark:text-slate-100 focus:outline-none focus:border-primaryNeon">
+                                <?php foreach ($allRanks as $r): ?>
+                                    <option value="<?= htmlspecialchars($r['rank']); ?>" <?= ($rankData['rank'] === $r['rank']) ? 'selected' : ''; ?>>
+                                        Rank <?= htmlspecialchars($r['rank']); ?> — <?= htmlspecialchars($r['title']); ?> (<?= number_format($r['min_xp']); ?> XP)
+                                    </option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <?php endif; ?>
 
                         <div>
                             <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">Ganti Foto / GIF Profil</label>
@@ -366,7 +433,7 @@ $allRanks   = getRankList();
                         </div>
 
                         <div class="pt-2">
-                            <button type="submit" class="px-8 py-3.5 bg-gradient-to-r from-primaryNeon to-accentNeon hover:opacity-90 text-white font-bold text-xs rounded-xl transition-all shadow-lg shadow-primaryNeon/30 flex items-center gap-2">
+                            <button type="submit" name="save_profile" class="px-8 py-3.5 bg-gradient-to-r from-primaryNeon to-accentNeon hover:opacity-90 text-white font-bold text-xs rounded-xl transition-all shadow-lg shadow-primaryNeon/30 flex items-center gap-2">
                                 <i class="fa-solid fa-floppy-disk"></i> Simpan Perubahan
                             </button>
                         </div>
