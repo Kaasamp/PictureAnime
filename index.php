@@ -33,6 +33,9 @@ if ($result) {
 // Ambil data genre dari database
 $genres_list = getAllGenres();
 ?>
+
+<?php include 'footer.php'; ?>
+
 <!DOCTYPE html>
 <html lang="id" class="dark">
 <head>
@@ -510,6 +513,113 @@ $genres_list = getAllGenres();
             }, 3000);
         }
     </script>
+
+
+<script>
+// Memuat anime populer otomatis dari API Picter Anime
+document.addEventListener("DOMContentLoaded", async function () {
+    const grid = document.getElementById("animeGrid");
+
+    if (!grid) return;
+
+    grid.innerHTML = `
+        <div class="col-span-full text-center py-10 text-slate-400">
+            <i class="fa-solid fa-spinner fa-spin text-2xl mb-3"></i>
+            <p>Sedang memuat anime...</p>
+        </div>
+    `;
+
+    function escapeHTML(value) {
+        return String(value ?? "").replace(/[&<>"']/g, function(char) {
+            return {
+                "&": "&amp;",
+                "<": "&lt;",
+                ">": "&gt;",
+                '"': "&quot;",
+                "'": "&#039;"
+            }[char];
+        });
+    }
+
+    try {
+        const response = await fetch("api-anime.php?type=popular&page=1");
+        const result = await response.json();
+
+        if (result.status !== "success" || !result.data.length) {
+            throw new Error(result.message || "Data anime kosong");
+        }
+
+        grid.innerHTML = "";
+
+        result.data.forEach(anime => {
+            const card = document.createElement("a");
+
+            card.href = "detail.php?id=" + encodeURIComponent(anime.id);
+
+            card.className =
+                "anime-card group bg-cardBg rounded-2xl overflow-hidden " +
+                "border border-slate-800/80 shadow-lg hover:shadow-primaryNeon/20 " +
+                "hover:border-primaryNeon/50 transition-all duration-300 flex flex-col";
+
+            const title = escapeHTML(anime.title);
+            const image = escapeHTML(anime.image_url);
+            const score = escapeHTML(anime.score || "Belum ada");
+
+            card.innerHTML = `
+                <div class="relative aspect-[3/4] overflow-hidden">
+                    <img
+                        src="${image}"
+                        alt="${title}"
+                        loading="lazy"
+                        class="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500"
+                        onerror="this.src='https://placehold.co/300x400/131b2e/ffffff?text=No+Image'">
+
+                    <div class="absolute top-3 left-3 bg-darkBg/80 backdrop-blur-md px-2.5 py-1 rounded-lg text-xs font-bold text-amber-400 border border-slate-700 flex items-center gap-1">
+                        <i class="fa-solid fa-star"></i>
+                        ${score}
+                    </div>
+                </div>
+
+                <div class="p-4 flex flex-col flex-grow justify-between">
+                    <div>
+                        <div class="text-xs text-primaryNeon font-semibold mb-1 truncate">
+                            Jikan Anime
+                        </div>
+
+                        <h3 class="font-bold text-slate-100 group-hover:text-primaryNeon transition-colors line-clamp-2">
+                            ${title}
+                        </h3>
+                    </div>
+
+                    <span class="text-xs text-slate-400 mt-2">
+                        Detail Anime
+                    </span>
+                </div>
+            `;
+
+            grid.appendChild(card);
+        });
+
+    } catch (error) {
+        console.error("API Anime Error:", error);
+
+        grid.innerHTML = `
+            <div class="col-span-full text-center py-10 text-red-400">
+                <i class="fa-solid fa-triangle-exclamation text-2xl mb-3"></i>
+                <p>Gagal memuat anime otomatis.</p>
+                <p class="text-xs text-slate-400 mt-2">
+                    Periksa koneksi internet dan API.
+                </p>
+                <button onclick="location.reload()"
+                    class="mt-4 px-5 py-2 bg-primaryNeon text-white rounded-lg">
+                    Coba Lagi
+                </button>
+            </div>
+        `;
+    }
+});
+</script>
+
 
 <?php include 'footer.php'; ?>
 
