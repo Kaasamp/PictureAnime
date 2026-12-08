@@ -55,8 +55,8 @@ function getAnimeStatusBadge($rawStatus) {
 }
 
 // 2. Ambil Daftar Anime LANGSUNG dari Database
-$animeList = [];
-$tblAnime  = mysqli_query($conn, "SHOW TABLES LIKE 'anime_list'");
+$allAnimeList = [];
+$tblAnime     = mysqli_query($conn, "SHOW TABLES LIKE 'anime_list'");
 if ($tblAnime && mysqli_num_rows($tblAnime) > 0) {
     $qAnime = mysqli_query($conn, "SELECT * FROM anime_list ORDER BY id DESC");
     if ($qAnime) {
@@ -77,19 +77,30 @@ if ($tblAnime && mysqli_num_rows($tblAnime) > 0) {
             $row['rating']       = $r > 0 ? number_format($r, 1, '.', '') : 'N/A';
             $row['prev_rating']  = $prev > 0 ? number_format($prev, 1, '.', '') : 'N/A';
             $row['rating_trend'] = ($r > $prev) ? 'up' : (($r < $prev) ? 'down' : 'same');
-            $animeList[] = $row;
+            $allAnimeList[] = $row;
         }
     }
 }
 
-// 3. Ambil Daftar Genre
+// 3. Pengaturan Pagination Daftar Anime Terbaru
+$perPage     = 10;
+$totalAnime  = count($allAnimeList);
+$totalPages  = max(1, (int)ceil($totalAnime / $perPage));
+$currentPage = isset($_GET['page']) ? max(1, (int)$_GET['page']) : 1;
+if ($currentPage > $totalPages) {
+    $currentPage = $totalPages;
+}
+$offset    = ($currentPage - 1) * $perPage;
+$animeList = array_slice($allAnimeList, $offset, $perPage);
+
+// 4. Ambil Daftar Genre
 $genres   = [];
 $tblGenre = mysqli_query($conn, "SHOW TABLES LIKE 'genres'");
 if ($tblGenre && mysqli_num_rows($tblGenre) > 0) {
     $genres = getAllGenres();
 }
 
-// 4. Ambil Riwayat Tontonan User
+// 5. Ambil Riwayat Tontonan User
 $watchHistory = [];
 if ($navUser) {
     $tblHistory = mysqli_query($conn, "SHOW TABLES LIKE 'watch_history'");
@@ -99,7 +110,7 @@ if ($navUser) {
 }
 
 // Anime Unggulan untuk Hero Banner
-$featuredAnime = $animeList[0] ?? null;
+$featuredAnime = $allAnimeList[0] ?? null;
 ?>
 <!DOCTYPE html>
 <html lang="id" class="dark">
@@ -397,13 +408,18 @@ $featuredAnime = $animeList[0] ?? null;
 
         <!-- DAFTAR ANIME TERBARU -->
         <section id="daftar-anime">
-            <div class="flex items-center justify-between mb-6">
+            <div class="flex items-center justify-between gap-3 mb-6 flex-wrap">
                 <h2 class="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white flex items-center gap-2.5">
                     <span class="w-8 h-8 rounded-xl bg-primaryNeon/15 text-primaryNeon flex items-center justify-center">
                         <i class="fa-solid fa-film"></i>
                     </span>
                     Daftar Anime Terbaru
                 </h2>
+                <?php if ($totalAnime > 0): ?>
+                    <span class="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                        Halaman <strong class="text-slate-900 dark:text-white"><?= $currentPage; ?></strong> dari <strong class="text-slate-900 dark:text-white"><?= $totalPages; ?></strong> (<?= $totalAnime; ?> anime)
+                    </span>
+                <?php endif; ?>
             </div>
 
             <?php if (!empty($animeList)): ?>
@@ -462,6 +478,43 @@ $featuredAnime = $animeList[0] ?? null;
                         </a>
                     <?php endforeach; ?>
                 </div>
+
+                <!-- PAGINATION HALAMAN 1, 2, DST. -->
+                <?php if ($totalPages > 1): ?>
+                    <div class="mt-8 flex items-center justify-center gap-2 flex-wrap">
+                        <?php if ($currentPage > 1): ?>
+                            <a href="?page=<?= $currentPage - 1; ?>#daftar-anime" class="px-3.5 py-2 rounded-xl bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 hover:border-primaryNeon hover:text-primaryNeon text-xs font-bold transition-all flex items-center gap-1.5">
+                                <i class="fa-solid fa-chevron-left text-[10px]"></i> Prev
+                            </a>
+                        <?php else: ?>
+                            <span class="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800/60 text-slate-400 text-xs font-bold cursor-not-allowed flex items-center gap-1.5">
+                                <i class="fa-solid fa-chevron-left text-[10px]"></i> Prev
+                            </span>
+                        <?php endif; ?>
+
+                        <?php for ($p = 1; $p <= $totalPages; $p++): ?>
+                            <?php if ($p === $currentPage): ?>
+                                <span class="w-9 h-9 rounded-xl bg-gradient-to-r from-primaryNeon to-accentNeon text-white text-xs font-black shadow-md shadow-primaryNeon/30 flex items-center justify-center">
+                                    <?= $p; ?>
+                                </span>
+                            <?php else: ?>
+                                <a href="?page=<?= $p; ?>#daftar-anime" class="w-9 h-9 rounded-xl bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 hover:border-primaryNeon hover:text-primaryNeon text-xs font-bold transition-all flex items-center justify-center">
+                                    <?= $p; ?>
+                                </a>
+                            <?php endif; ?>
+                        <?php endfor; ?>
+
+                        <?php if ($currentPage < $totalPages): ?>
+                            <a href="?page=<?= $currentPage + 1; ?>#daftar-anime" class="px-3.5 py-2 rounded-xl bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 hover:border-primaryNeon hover:text-primaryNeon text-xs font-bold transition-all flex items-center gap-1.5">
+                                Next <i class="fa-solid fa-chevron-right text-[10px]"></i>
+                            </a>
+                        <?php else: ?>
+                            <span class="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800/60 text-slate-400 text-xs font-bold cursor-not-allowed flex items-center gap-1.5">
+                                Next <i class="fa-solid fa-chevron-right text-[10px]"></i>
+                            </span>
+                        <?php endif; ?>
+                    </div>
+                <?php endif; ?>
             <?php else: ?>
                 <div class="p-12 text-center bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 rounded-3xl">
                     <i class="fa-solid fa-ghost text-4xl text-slate-400 mb-3"></i>
