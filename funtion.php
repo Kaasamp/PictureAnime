@@ -164,4 +164,76 @@ function getWatchHistory($conn, $user_id, $limit = 5) {
     return $history;
 }
 
+// Daftar Tingkatan Rank dari F sampai SSS+
+function getRankList() {
+    return [
+        ['rank' => 'F',    'title' => 'Warga Sipil',        'min_xp' => 0,      'color' => 'text-slate-400 border-slate-500/40 bg-slate-500/10'],
+        ['rank' => 'E',    'title' => 'Petualang Pemula',   'min_xp' => 100,    'color' => 'text-stone-300 border-stone-400/40 bg-stone-500/10'],
+        ['rank' => 'D',    'title' => 'Penjelajah Anime',   'min_xp' => 300,    'color' => 'text-emerald-400 border-emerald-500/40 bg-emerald-500/10'],
+        ['rank' => 'C',    'title' => 'Otaku Sejati',       'min_xp' => 700,    'color' => 'text-teal-400 border-teal-500/40 bg-teal-500/10'],
+        ['rank' => 'B',    'title' => 'Wibu Elite',         'min_xp' => 1500,   'color' => 'text-sky-400 border-sky-500/40 bg-sky-500/10'],
+        ['rank' => 'A',    'title' => 'Master Marathon',    'min_xp' => 3000,   'color' => 'text-indigo-400 border-indigo-500/40 bg-indigo-500/10'],
+        ['rank' => 'S',    'title' => 'Legenda Isekai',     'min_xp' => 6000,   'color' => 'text-purple-400 border-purple-500/40 bg-purple-500/10'],
+        ['rank' => 'SS',   'title' => 'Overlord Anime',     'min_xp' => 12000,  'color' => 'text-pink-400 border-pink-500/40 bg-pink-500/10'],
+        ['rank' => 'SSS',  'title' => 'Dewa Dimensi',       'min_xp' => 25000,  'color' => 'text-amber-400 border-amber-500/40 bg-amber-500/10'],
+        ['rank' => 'SSS+', 'title' => 'Sang Pencipta',      'min_xp' => 50000,  'color' => 'text-red-400 border-red-500/50 bg-gradient-to-r from-amber-500/20 via-red-500/20 to-pink-500/20'],
+    ];
+}
+
+// Menghitung detail Rank saat ini & progress ke Rank berikutnya berdasarkan XP
+function getUserRankData($xp) {
+    $xp = max(0, (int)$xp);
+    $ranks = getRankList();
+    $currentIndex = 0;
+
+    foreach ($ranks as $index => $r) {
+        if ($xp >= $r['min_xp']) {
+            $currentIndex = $index;
+        } else {
+            break;
+        }
+    }
+
+    $current = $ranks[$currentIndex];
+    $next = $ranks[$currentIndex + 1] ?? null;
+
+    if ($next) {
+        $xpInLevel = $xp - $current['min_xp'];
+        $xpNeeded  = $next['min_xp'] - $current['min_xp'];
+        $percent   = min(100, round(($xpInLevel / $xpNeeded) * 100, 1));
+    } else {
+        // Sudah mencapai Rank tertinggi (SSS+)
+        $percent = 100;
+    }
+
+    return [
+        'rank'       => $current['rank'],
+        'title'      => $current['title'],
+        'color'      => $current['color'],
+        'current_xp' => $xp,
+        'next_rank'  => $next['rank'] ?? 'MAX',
+        'next_xp'    => $next['min_xp'] ?? $xp,
+        'percent'    => $percent
+    ];
+}
+
+// Fungsi untuk menambah XP saat user menonton & otomatis update kolom 'level' di DB
+function addWatchExp($conn, $user_id, $xp_gain = 10) {
+    $user_id = (int)$user_id;
+    $xp_gain = (int)$xp_gain;
+    if ($user_id <= 0 || $xp_gain <= 0) return false;
+
+    mysqli_query($conn, "UPDATE users SET xp = COALESCE(xp, 0) + $xp_gain WHERE id = $user_id");
+
+    // Sinkronkan nama rank terbaru ke kolom 'level' di database
+    $res = mysqli_query($conn, "SELECT xp FROM users WHERE id = $user_id LIMIT 1");
+    if ($res && $row = mysqli_fetch_assoc($res)) {
+        $rankInfo = getUserRankData($row['xp']);
+        $newRankLabel = mysqli_real_escape_string($conn, "Rank " . $rankInfo['rank'] . " - " . $rankInfo['title']);
+        mysqli_query($conn, "UPDATE users SET level = '$newRankLabel' WHERE id = $user_id");
+        return $rankInfo;
+    }
+    return false;
+}
+
 ?>
