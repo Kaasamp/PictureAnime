@@ -164,56 +164,146 @@ function getWatchHistory($conn, $user_id, $limit = 5) {
     return $history;
 }
 
-// Daftar Tingkatan Rank dari F sampai SSS+
+// Daftar Tingkatan Rank F - SSS+ dengan Tema Visual & Glow Lengkap
 function getRankList() {
     return [
-        ['rank' => 'F',    'title' => 'Warga Sipil',        'min_xp' => 0,      'color' => 'text-slate-400 border-slate-500/40 bg-slate-500/10'],
-        ['rank' => 'E',    'title' => 'Petualang Pemula',   'min_xp' => 100,    'color' => 'text-stone-300 border-stone-400/40 bg-stone-500/10'],
-        ['rank' => 'D',    'title' => 'Penjelajah Anime',   'min_xp' => 300,    'color' => 'text-emerald-400 border-emerald-500/40 bg-emerald-500/10'],
-        ['rank' => 'C',    'title' => 'Otaku Sejati',       'min_xp' => 700,    'color' => 'text-teal-400 border-teal-500/40 bg-teal-500/10'],
-        ['rank' => 'B',    'title' => 'Wibu Elite',         'min_xp' => 1500,   'color' => 'text-sky-400 border-sky-500/40 bg-sky-500/10'],
-        ['rank' => 'A',    'title' => 'Master Marathon',    'min_xp' => 3000,   'color' => 'text-indigo-400 border-indigo-500/40 bg-indigo-500/10'],
-        ['rank' => 'S',    'title' => 'Legenda Isekai',     'min_xp' => 6000,   'color' => 'text-purple-400 border-purple-500/40 bg-purple-500/10'],
-        ['rank' => 'SS',   'title' => 'Overlord Anime',     'min_xp' => 12000,  'color' => 'text-pink-400 border-pink-500/40 bg-pink-500/10'],
-        ['rank' => 'SSS',  'title' => 'Dewa Dimensi',       'min_xp' => 25000,  'color' => 'text-amber-400 border-amber-500/40 bg-amber-500/10'],
-        ['rank' => 'SSS+', 'title' => 'Sang Pencipta',      'min_xp' => 50000,  'color' => 'text-red-400 border-red-500/50 bg-gradient-to-r from-amber-500/20 via-red-500/20 to-pink-500/20'],
+        [
+            'rank'     => 'F',
+            'title'    => 'Warga Sipil',
+            'min_xp'   => 0,
+            'icon'     => 'fa-user',
+            'gradient' => 'from-slate-400 to-slate-600',
+            'badge'    => 'text-slate-300 bg-slate-500/15 border-slate-500/40',
+            'glow'     => 'shadow-slate-500/20',
+            'ring'     => 'border-slate-500/60'
+        ],
+        [
+            'rank'     => 'E',
+            'title'    => 'Petualang Pemula',
+            'min_xp'   => 100,
+            'icon'     => 'fa-compass',
+            'gradient' => 'from-amber-600 to-stone-500',
+            'badge'    => 'text-amber-200 bg-amber-700/20 border-amber-600/40',
+            'glow'     => 'shadow-amber-700/25',
+            'ring'     => 'border-amber-600/60'
+        ],
+        [
+            'rank'     => 'D',
+            'title'    => 'Penjelajah Anime',
+            'min_xp'   => 300,
+            'icon'     => 'fa-leaf',
+            'gradient' => 'from-emerald-400 to-teal-600',
+            'badge'    => 'text-emerald-300 bg-emerald-500/15 border-emerald-500/40',
+            'glow'     => 'shadow-emerald-500/30',
+            'ring'     => 'border-emerald-400/70'
+        ],
+        [
+            'rank'     => 'C',
+            'title'    => 'Otaku Sejati',
+            'min_xp'   => 700,
+            'icon'     => 'fa-bolt',
+            'gradient' => 'from-cyan-400 to-blue-600',
+            'badge'    => 'text-cyan-300 bg-cyan-500/15 border-cyan-500/40',
+            'glow'     => 'shadow-cyan-500/30',
+            'ring'     => 'border-cyan-400/70'
+        ],
+        [
+            'rank'     => 'B',
+            'title'    => 'Wibu Elite',
+            'min_xp'   => 1500,
+            'icon'     => 'fa-gem',
+            'gradient' => 'from-blue-400 to-indigo-600',
+            'badge'    => 'text-blue-300 bg-blue-500/15 border-blue-500/40',
+            'glow'     => 'shadow-blue-500/35',
+            'ring'     => 'border-blue-400/80'
+        ],
+        [
+            'rank'     => 'A',
+            'title'    => 'Master Marathon',
+            'min_xp'   => 3000,
+            'icon'     => 'fa-fire-flame-curved',
+            'gradient' => 'from-violet-400 to-purple-600',
+            'badge'    => 'text-violet-300 bg-violet-500/15 border-violet-500/40',
+            'glow'     => 'shadow-violet-500/40',
+            'ring'     => 'border-violet-400/80'
+        ],
+        [
+            'rank'     => 'S',
+            'title'    => 'Legenda Isekai',
+            'min_xp'   => 6000,
+            'icon'     => 'fa-star',
+            'gradient' => 'from-fuchsia-400 via-purple-500 to-pink-600',
+            'badge'    => 'text-fuchsia-300 bg-fuchsia-500/20 border-fuchsia-400/50',
+            'glow'     => 'shadow-fuchsia-500/45',
+            'ring'     => 'border-fuchsia-400'
+        ],
+        [
+            'rank'     => 'SS',
+            'title'    => 'Overlord Anime',
+            'min_xp'   => 12000,
+            'icon'     => 'fa-dragon',
+            'gradient' => 'from-rose-400 via-pink-500 to-amber-500',
+            'badge'    => 'text-rose-200 bg-rose-500/20 border-rose-400/50',
+            'glow'     => 'shadow-rose-500/50',
+            'ring'     => 'border-rose-400'
+        ],
+        [
+            'rank'     => 'SSS',
+            'title'    => 'Dewa Dimensi',
+            'min_xp'   => 25000,
+            'icon'     => 'fa-crown',
+            'gradient' => 'from-amber-300 via-yellow-400 to-orange-500',
+            'badge'    => 'text-amber-200 bg-amber-500/20 border-amber-400/60',
+            'glow'     => 'shadow-amber-400/50',
+            'ring'     => 'border-amber-400'
+        ],
+        [
+            'rank'     => 'SSS+',
+            'title'    => 'Sang Pencipta',
+            'min_xp'   => 50000,
+            'icon'     => 'fa-sun',
+            'gradient' => 'from-amber-200 via-rose-400 to-violet-500',
+            'badge'    => 'text-amber-100 bg-gradient-to-r from-amber-500/30 via-rose-500/30 to-purple-500/30 border-amber-300/70',
+            'glow'     => 'shadow-amber-400/60',
+            'ring'     => 'border-amber-300'
+        ],
     ];
 }
 
 // Menghitung detail Rank saat ini & progress ke Rank berikutnya berdasarkan XP
 function getUserRankData($xp) {
     $xp = max(0, (int)$xp);
-    $ranks = getRankList();
-    $currentIndex = 0;
+    $ranks = getRankList();$currentIndex = 0;
 
-    foreach ($ranks as $index => $r) {
-        if ($xp >= $r['min_xp']) {
-            $currentIndex = $index;
+    foreach ($ranks as $index =>$r) {
+        if ($xp >=$r['min_xp']) {
+            $currentIndex =$index;
         } else {
             break;
         }
     }
 
-    $current = $ranks[$currentIndex];
-    $next = $ranks[$currentIndex + 1] ?? null;
+    $current =$ranks[$currentIndex];$next = $ranks[$currentIndex + 1] ?? null;
 
-    if ($next) {
-        $xpInLevel = $xp - $current['min_xp'];
-        $xpNeeded  = $next['min_xp'] - $current['min_xp'];
-        $percent   = min(100, round(($xpInLevel / $xpNeeded) * 100, 1));
-    } else {
-        // Sudah mencapai Rank tertinggi (SSS+)
-        $percent = 100;
+    if ($next) {$xpInLevel   = $xp -$current['min_xp'];
+        $xpNeeded    =$next['min_xp'] - $current['min_xp'];$xpRemaining = $next['min_xp'] -$xp;
+        $percent     = min(100, round(($xpInLevel / $xpNeeded) * 100, 1)); } else {$xpRemaining = 0;
+        $percent     = 100;
     }
 
     return [
-        'rank'       => $current['rank'],
-        'title'      => $current['title'],
-        'color'      => $current['color'],
-        'current_xp' => $xp,
-        'next_rank'  => $next['rank'] ?? 'MAX',
-        'next_xp'    => $next['min_xp'] ?? $xp,
-        'percent'    => $percent
+        'rank'         => $current['rank'],
+        'title'        => $current['title'],
+        'icon'         => $current['icon'],
+        'gradient'     => $current['gradient'],
+        'badge'        => $current['badge'],
+        'glow'         => $current['glow'],
+        'ring'         => $current['ring'],
+        'current_xp'   => $xp,
+        'next_rank'    => $next['rank'] ?? 'MAX',
+        'next_xp'      => $next['min_xp'] ?? $xp,
+        'xp_remaining' => $xpRemaining,
+        'percent'      => $percent
     ];
 }
 
