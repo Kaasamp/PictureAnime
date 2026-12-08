@@ -174,6 +174,9 @@ $featuredAnime = $animeList[0] ?? null;
                 <a href="genre.php" class="hover:text-primaryNeon transition-colors flex items-center gap-1.5">
                     <i class="fa-solid fa-layer-group"></i> Genre
                 </a>
+                <a href="chat.php" class="hover:text-primaryNeon transition-colors flex items-center gap-1.5">
+                    <i class="fa-solid fa-comments"></i> Komunitas
+                </a>
             </nav>
 
             <!-- Search Bar + Theme Toggle + Profil Border -->
@@ -414,7 +417,6 @@ $featuredAnime = $animeList[0] ?? null;
                                 
                                 <!-- RATING + TAG ONGOING / COMPLETED BERSEBELAHAN DI POJOK KIRI ATAS -->
                                 <div class="absolute top-2.5 left-2.5 right-2.5 z-20 flex items-center gap-1.5 flex-wrap">
-                                    <!-- Badge Rating -->
                                     <div data-rating-badge="<?= $aid; ?>" class="flex items-center gap-1 px-2 py-1 rounded-xl bg-black/80 backdrop-blur-md border border-white/15 shadow-lg">
                                         <i class="fa-solid fa-star text-amber-400 text-[10px]"></i>
                                         <span class="rating-value text-[11px] font-black text-white tracking-tight"><?= htmlspecialchars($rVal); ?></span>
@@ -428,7 +430,6 @@ $featuredAnime = $animeList[0] ?? null;
                                         </span>
                                     </div>
 
-                                    <!-- Tag Ongoing / Completed di Samping Rating -->
                                     <span data-status-badge="<?= $aid; ?>" class="px-2 py-1 rounded-xl backdrop-blur-md border text-[10px] font-extrabold shadow-lg <?= $sBadge['class']; ?>">
                                         <?= $sBadge['label']; ?>
                                     </span>
@@ -465,6 +466,62 @@ $featuredAnime = $animeList[0] ?? null;
         </section>
 
     </main>
+
+    <!-- ==================== WIDGET CHAT GLOBAL MENGAMBANG ==================== -->
+    <div id="globalChatWidget" class="fixed bottom-5 right-5 z-50 flex flex-col items-end">
+        
+        <!-- Panel Chat Popup -->
+        <div id="globalChatPanel" class="hidden mb-3 w-[calc(100vw-2.5rem)] sm:w-96 h-[440px] bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl overflow-hidden flex flex-col">
+            <!-- Header Panel -->
+            <div class="px-4 py-3.5 bg-gradient-to-r from-primaryNeon/15 to-accentNeon/15 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                <div class="flex items-center gap-2.5">
+                    <span class="w-8 h-8 rounded-xl bg-primaryNeon text-white flex items-center justify-center text-xs shadow-md shadow-primaryNeon/30">
+                        <i class="fa-solid fa-comments"></i>
+                    </span>
+                    <div>
+                        <p class="text-xs font-extrabold text-slate-900 dark:text-white leading-tight">Chat Global</p>
+                        <span class="text-[10px] text-emerald-400 font-bold flex items-center gap-1">
+                            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span> Komunitas Aktif
+                        </span>
+                    </div>
+                </div>
+                <div class="flex items-center gap-1.5">
+                    <a href="chat.php" title="Buka Halaman Penuh" class="w-7 h-7 rounded-lg hover:bg-white/10 text-slate-500 dark:text-slate-300 flex items-center justify-center text-xs transition-colors">
+                        <i class="fa-solid fa-up-right-and-down-left-from-center"></i>
+                    </a>
+                    <button id="closeChatBtn" type="button" title="Tutup Chat" class="w-7 h-7 rounded-lg hover:bg-rose-500/15 hover:text-rose-400 text-slate-500 dark:text-slate-300 flex items-center justify-center text-xs transition-colors">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Isi Pesan -->
+            <div id="widgetChatBox" class="flex-1 overflow-y-auto p-3.5 space-y-3">
+                <p id="widgetChatEmpty" class="text-center text-[11px] text-slate-400 py-8">Memuat obrolan...</p>
+            </div>
+
+            <!-- Form Kirim -->
+            <?php if ($navUser): ?>
+                <form id="widgetChatForm" class="p-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 flex items-center gap-2">
+                    <input type="text" id="widgetChatInput" maxlength="500" placeholder="Ketik pesan..." autocomplete="off" required
+                        class="flex-1 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-primaryNeon">
+                    <button type="submit" class="w-9 h-9 rounded-xl bg-gradient-to-r from-primaryNeon to-accentNeon hover:opacity-90 text-white flex items-center justify-center text-xs shadow-md shadow-primaryNeon/25 flex-shrink-0 transition-all">
+                        <i class="fa-solid fa-paper-plane"></i>
+                    </button>
+                </form>
+            <?php else: ?>
+                <div class="p-3 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/70 text-center text-[11px] text-slate-500 dark:text-slate-400">
+                    <a href="login.php" class="text-primaryNeon font-extrabold underline">Masuk</a> untuk mengirim pesan.
+                </div>
+            <?php endif; ?>
+        </div>
+
+        <!-- Tombol Bulat Pemicu Chat -->
+        <button id="toggleChatBtn" type="button" class="h-12 px-4 rounded-full bg-gradient-to-r from-primaryNeon to-accentNeon hover:opacity-90 text-white text-xs font-extrabold shadow-xl shadow-primaryNeon/35 flex items-center gap-2 transition-all hover:scale-105">
+            <i class="fa-solid fa-comments text-sm"></i>
+            <span>Chat Global</span>
+        </button>
+    </div>
 
     <!-- Footer -->
     <?php if (file_exists('footer.php')): ?>
@@ -610,6 +667,118 @@ $featuredAnime = $animeList[0] ?? null;
             localStorage.setItem('theme', isDark ? 'dark' : 'light');
             updateThemeIcon();
         });
+
+        // 5. Widget Chat Global Mengambang
+        const toggleChatBtn   = document.getElementById('toggleChatBtn');
+        const closeChatBtn    = document.getElementById('closeChatBtn');
+        const globalChatPanel = document.getElementById('globalChatPanel');
+        const widgetChatBox   = document.getElementById('widgetChatBox');
+        const widgetChatEmpty = document.getElementById('widgetChatEmpty');
+        const widgetChatForm  = document.getElementById('widgetChatForm');
+        const widgetChatInput = document.getElementById('widgetChatInput');
+        let chatLastId        = 0;
+        let chatStarted       = false;
+
+        function escapeHtml(str) {
+            const div = document.createElement('div');
+            div.textContent = str;
+            return div.innerHTML;
+        }
+
+        function appendWidgetMessage(msg) {
+            if (widgetChatEmpty) widgetChatEmpty.remove();
+            if (msg.id <= chatLastId) return;
+            chatLastId = msg.id;
+
+            const row = document.createElement('div');
+            row.className = 'flex items-start gap-2.5';
+            row.innerHTML = `
+                <div class="flex-shrink-0 scale-90 origin-top-left">${msg.avatar_html}</div>
+                <div class="flex-1 min-w-0 bg-slate-100 dark:bg-slate-900/80 border border-slate-200/70 dark:border-slate-800 rounded-2xl px-3 py-2">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                        <span class="text-[11px] font-extrabold text-slate-900 dark:text-white truncate">${escapeHtml(msg.username)}</span>
+                        <span class="px-1.5 py-0.2 rounded-full text-[8px] font-black text-white bg-gradient-to-r ${msg.rank_badge}">Rank ${escapeHtml(msg.rank)}</span>
+                        <span class="text-[9px] text-slate-400 ml-auto">${escapeHtml(msg.time)}</span>
+                    </div>
+                    <p class="text-xs text-slate-700 dark:text-slate-200 mt-0.5 break-words">${escapeHtml(msg.message)}</p>
+                </div>
+            `;
+            widgetChatBox.appendChild(row);
+            widgetChatBox.scrollTop = widgetChatBox.scrollHeight;
+        }
+
+        function loadWidgetChat() {
+            fetch(`chat_api.php?action=fetch&after_id=${chatLastId}`)
+                .then(res => res.json())
+                .then(data => {
+                    if (data.status === 'success' && Array.isArray(data.messages)) {
+                        if (data.messages.length === 0 && chatLastId === 0 && widgetChatEmpty) {
+                            widgetChatEmpty.textContent = 'Belum ada pesan. Sapa komunitas dulu!';
+                        }
+                        data.messages.forEach(appendWidgetMessage);
+                    }
+                })
+                .catch(() => {});
+        }
+
+        function openChatPanel() {
+            globalChatPanel.classList.remove('hidden');
+            if (!chatStarted) {
+                chatStarted = true;
+                loadWidgetChat();
+                setInterval(loadWidgetChat, 2500);
+            } else {
+                widgetChatBox.scrollTop = widgetChatBox.scrollHeight;
+            }
+            if (widgetChatInput) widgetChatInput.focus();
+        }
+
+        if (toggleChatBtn && globalChatPanel) {
+            toggleChatBtn.addEventListener('click', () => {
+                if (globalChatPanel.classList.contains('hidden')) {
+                    openChatPanel();
+                } else {
+                    globalChatPanel.classList.add('hidden');
+                }
+            });
+        }
+
+        if (closeChatBtn && globalChatPanel) {
+            closeChatBtn.addEventListener('click', () => {
+                globalChatPanel.classList.add('hidden');
+            });
+        }
+
+        if (widgetChatForm && widgetChatInput) {
+            widgetChatForm.addEventListener('submit', (e) => {
+                e.preventDefault();
+                const text = widgetChatInput.value.trim();
+                if (!text) return;
+
+                const params = new URLSearchParams();
+                params.append('message', text);
+
+                widgetChatInput.disabled = true;
+                fetch('chat_api.php?action=send', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                    body: params.toString()
+                })
+                .then(res => res.json())
+                .then(data => {
+                    if (data.status === 'success') {
+                        widgetChatInput.value = '';
+                        loadWidgetChat();
+                    } else if (data.message) {
+                        alert(data.message);
+                    }
+                })
+                .finally(() => {
+                    widgetChatInput.disabled = false;
+                    widgetChatInput.focus();
+                });
+            });
+        }
     </script>
 </body>
 </html>
