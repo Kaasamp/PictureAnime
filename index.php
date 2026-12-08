@@ -341,7 +341,7 @@ $featuredAnime = $animeList[0] ?? null;
         </section>
         <?php endif; ?>
 
-        <!-- LANJUTKAN MENONTON -->
+        <!-- LANJUTKAN MENONTON (EFEK HOVER) -->
         <?php if (!empty($watchHistory)): ?>
         <section>
             <div class="flex items-center justify-between mb-4">
@@ -355,13 +355,20 @@ $featuredAnime = $animeList[0] ?? null;
 
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <?php foreach ($watchHistory as $hist): ?>
-                    <a href="detail.php?id=<?= intval($hist['anime_id']); ?>" class="group flex items-center gap-3.5 p-3 rounded-2xl bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 hover:border-primaryNeon transition-all shadow-sm">
-                        <img src="<?= htmlspecialchars($hist['image_url'] ?? ''); ?>" alt="" class="w-16 h-20 rounded-xl object-cover flex-shrink-0 bg-slate-800">
+                    <a href="detail.php?id=<?= intval($hist['anime_id']); ?>" class="group flex items-center gap-3.5 p-3 rounded-2xl bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 hover:border-primaryNeon hover:shadow-xl hover:shadow-primaryNeon/15 hover:-translate-y-1 transition-all duration-300 shadow-sm">
+                        <div class="relative w-16 h-20 rounded-xl overflow-hidden flex-shrink-0 bg-slate-800">
+                            <img src="<?= htmlspecialchars($hist['image_url'] ?? ''); ?>" alt="" class="w-full h-full object-cover group-hover:scale-110 transition-transform duration-300">
+                            <div class="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-center justify-center">
+                                <span class="w-8 h-8 rounded-full bg-primaryNeon text-white flex items-center justify-center text-xs shadow-md">
+                                    <i class="fa-solid fa-play ml-0.5"></i>
+                                </span>
+                            </div>
+                        </div>
                         <div class="overflow-hidden">
                             <h3 class="text-xs font-extrabold text-slate-900 dark:text-white truncate group-hover:text-primaryNeon transition-colors">
                                 <?= htmlspecialchars($hist['title']); ?>
                             </h3>
-                            <p class="text-[11px] font-semibold text-primaryNeon mt-1">
+                            <p class="text-[11px] font-semibold text-primaryNeon group-hover:text-accentNeon mt-1 transition-colors">
                                 Episode <?= htmlspecialchars($hist['episode'] ?? '1'); ?>
                             </p>
                             <p class="text-[10px] text-slate-400 mt-1">
@@ -374,15 +381,15 @@ $featuredAnime = $animeList[0] ?? null;
         </section>
         <?php endif; ?>
 
-        <!-- FILTER GENRE -->
+        <!-- FILTER GENRE (EFEK HOVER) -->
         <?php if (!empty($genres)): ?>
         <section>
-            <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-                <a href="index.php" class="px-4 py-2 rounded-full bg-primaryNeon text-white text-xs font-bold flex-shrink-0 shadow-md shadow-primaryNeon/25">
+            <div class="flex items-center gap-2.5 overflow-x-auto no-scrollbar py-1">
+                <a href="index.php" class="px-4 py-2 rounded-full bg-primaryNeon text-white text-xs font-bold flex-shrink-0 shadow-md shadow-primaryNeon/25 hover:bg-accentNeon hover:shadow-lg hover:shadow-accentNeon/30 hover:-translate-y-0.5 transition-all duration-200">
                     Semua Anime
                 </a>
                 <?php foreach ($genres as $g): ?>
-                    <a href="genre.php?id=<?= intval($g['id']); ?>" class="px-4 py-2 rounded-full bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 hover:border-primaryNeon text-slate-700 dark:text-slate-300 hover:text-primaryNeon text-xs font-bold flex-shrink-0 transition-all">
+                    <a href="genre.php?id=<?= intval($g['id']); ?>" class="px-4 py-2 rounded-full bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 hover:border-primaryNeon hover:bg-primaryNeon/10 dark:hover:bg-primaryNeon/15 text-slate-700 dark:text-slate-300 hover:text-primaryNeon hover:shadow-md hover:shadow-primaryNeon/15 hover:-translate-y-0.5 text-xs font-bold flex-shrink-0 transition-all duration-200">
                         <?= htmlspecialchars($g['nama_genre']); ?>
                     </a>
                 <?php endforeach; ?>
