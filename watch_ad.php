@@ -67,7 +67,7 @@ if (isset($_POST['claim_ad'])) {
                 skipBtn.disabled = false;
                 skipBtn.classList.remove('bg-slate-800', 'text-slate-500', 'cursor-not-allowed');
                 skipBtn.classList.add('bg-purple-600', 'hover:bg-purple-500', 'text-white', 'shadow-lg', 'shadow-purple-600/30');
-                skipBtn.innerText = 'Lanjutkan Menonton 🎬';
+                skipBtn.innerText = 'Lanjutkan Menonton ';
             }
         }, 1000);
     </script>

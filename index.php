@@ -56,6 +56,13 @@ function fetchAnimeApiCached($url, $cacheFile = 'cache_api_home.json', $ttl = 60
     return [];
 }
 
+function buildPageUrl($params, $anchor = '') {
+    $query = http_build_query(array_filter($params, function ($v) {
+        return $v !== null && $v !== '';
+    }));
+    return ($query !== '' ? '?' . $query : '?') . ($anchor !== '' ? '#' . $anchor : '');
+}
+
 // ==================== 2. CEK USER LOGIN & RANK ====================
 $navUser   = null;
 $navRank   = null;
@@ -83,7 +90,7 @@ if ($navUser) {
 
 // ==================== 3. AMBIL DATA DATABASE & API ====================
 // A. Anime dari Database Lokal
-$animeList = [];
+$allAnimeList = [];
 if (tableExists($conn, 'anime_list')) {
     $qAnime = mysqli_query($conn, "SELECT * FROM anime_list ORDER BY id DESC");
     while ($qAnime && $row = mysqli_fetch_assoc($qAnime)) {
@@ -95,20 +102,20 @@ if (tableExists($conn, 'anime_list')) {
         $row['rating']       = $r > 0 ? number_format($r, 1, '.', '') : 'N/A';
         $row['rating_trend'] = ($r > $prev) ? 'up' : (($r < $prev) ? 'down' : 'same');
         $row['detail_url']   = 'detail.php?id=' . intval($row['id']);
-        $animeList[]         = $row;
+        $allAnimeList[]      = $row;
     }
 }
 
 // B. Anime Ongoing dari API Sanka Vollerei
-$apiData        = fetchAnimeApiCached('https://www.sankavollerei.web.id/anime/home');
-$apiOngoingRaw  = $apiData['data']['ongoing']['animeList'] ?? [];
-$apiAnimeList   = [];
+$apiData       = fetchAnimeApiCached('https://www.sankavollerei.web.id/anime/home');
+$apiOngoingRaw = $apiData['data']['ongoing']['animeList'] ?? [];
+$allApiList    = [];
 
 foreach ($apiOngoingRaw as $item) {
     $slug = $item['animeId'] ?? '';
     if ($slug === '') continue;
 
-    $apiAnimeList[] = [
+    $allApiList[] = [
         'id'           => $slug,
         'title'        => $item['title'] ?? 'Tanpa Judul',
         'image_url'    => $item['poster'] ?? 'https://placehold.co/300x420/131b2e/8b5cf6?text=PicterAnime',
@@ -122,12 +129,34 @@ foreach ($apiOngoingRaw as $item) {
     ];
 }
 
+// ==================== 4. PENGATURAN PAGINATION ====================
+$perPage = 10;
+
+// Pagination API Ongoing
+$totalApi     = count($allApiList);
+$totalApiPage = max(1, (int)ceil($totalApi / $perPage));
+$apiPage      = isset($_GET['api_page']) ? max(1, (int)$_GET['api_page']) : 1;
+if ($apiPage > $totalApiPage) $apiPage = $totalApiPage;
+$apiAnimeList = array_slice($allApiList, ($apiPage - 1) * $perPage, $perPage);
+
+// Pagination Koleksi Anime Lokal
+$totalDb     = count($allAnimeList);
+$totalDbPage = max(1, (int)ceil($totalDb / $perPage));
+$dbPage      = isset($_GET['page']) ? max(1, (int)$_GET['page']) : 1;
+if ($dbPage > $totalDbPage) $dbPage = $totalDbPage;
+$animeList   = array_slice($allAnimeList, ($dbPage - 1) * $perPage, $perPage);
+
+$baseQuery = [
+    'page'     => $dbPage > 1 ? $dbPage : null,
+    'api_page' => $apiPage > 1 ? $apiPage : null,
+];
+
 // C. Genre & Riwayat Tontonan
 $genres       = tableExists($conn, 'genres') ? getAllGenres() : [];
 $watchHistory = ($navUser && tableExists($conn, 'watch_history')) ? getWatchHistory($conn, $navUser['id'], 4) : [];
 
 // D. Hero Banner (Prioritas DB, jika kosong pakai API)
-$featuredAnime = $animeList[0] ?? $apiAnimeList[0] ?? null;
+$featuredAnime = $allAnimeList[0] ?? $allApiList[0] ?? null;
 ?>
 <!DOCTYPE html>
 <html lang="id" class="dark">
@@ -197,9 +226,6 @@ $featuredAnime = $animeList[0] ?? $apiAnimeList[0] ?? null;
                 </a>
                 <a href="genre.php" class="hover:text-primaryNeon transition-colors flex items-center gap-1.5">
                     <i class="fa-solid fa-layer-group"></i> Genre
-                </a>
-                <a href="chat.php" class="hover:text-primaryNeon transition-colors flex items-center gap-1.5">
-                    <i class="fa-solid fa-comments"></i> Komunitas
                 </a>
             </nav>
 
@@ -347,7 +373,7 @@ $featuredAnime = $animeList[0] ?? $apiAnimeList[0] ?? null;
         </section>
         <?php endif; ?>
 
-        <!-- LANJUTKAN MENONTON -->
+        <!-- LANJUTKAN MENONTON (HOVER) -->
         <?php if (!empty($watchHistory)): ?>
         <section>
             <div class="flex items-center justify-between mb-4">
@@ -361,13 +387,20 @@ $featuredAnime = $animeList[0] ?? $apiAnimeList[0] ?? null;
 
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <?php foreach ($watchHistory as $hist): ?>
-                    <a href="detail.php?id=<?= intval($hist['anime_id']); ?>" class="group flex items-center gap-3.5 p-3 rounded-2xl bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 hover:border-primaryNeon transition-all shadow-sm">
-                        <img src="<?= htmlspecialchars($hist['image_url'] ?? ''); ?>" alt="" class="w-16 h-20 rounded-xl object-cover flex-shrink-0 bg-slate-800">
+                    <a href="detail.php?id=<?= intval($hist['anime_id']); ?>" class="group flex items-center gap-3.5 p-3 rounded-2xl bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 hover:border-primaryNeon hover:shadow-xl hover:shadow-primaryNeon/15 hover:-translate-y-1 transition-all duration-300 shadow-sm">
+                        <div class="relative w-16 h-20 rounded-xl overflow-hidden flex-shrink-0 bg-slate-800">
+                            <img src="<?= htmlspecialchars($hist['image_url'] ?? ''); ?>" alt="" class="w-full h-full object-cover group-hover:scale-110 transition-transform duration-300">
+                            <div class="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-center justify-center">
+                                <span class="w-8 h-8 rounded-full bg-primaryNeon text-white flex items-center justify-center text-xs shadow-md">
+                                    <i class="fa-solid fa-play ml-0.5"></i>
+                                </span>
+                            </div>
+                        </div>
                         <div class="overflow-hidden">
                             <h3 class="text-xs font-extrabold text-slate-900 dark:text-white truncate group-hover:text-primaryNeon transition-colors">
                                 <?= htmlspecialchars($hist['title']); ?>
                             </h3>
-                            <p class="text-[11px] font-semibold text-primaryNeon mt-1">
+                            <p class="text-[11px] font-semibold text-primaryNeon group-hover:text-accentNeon mt-1 transition-colors">
                                 Episode <?= htmlspecialchars($hist['episode'] ?? '1'); ?>
                             </p>
                             <p class="text-[10px] text-slate-400 mt-1">
@@ -380,15 +413,15 @@ $featuredAnime = $animeList[0] ?? $apiAnimeList[0] ?? null;
         </section>
         <?php endif; ?>
 
-        <!-- FILTER GENRE -->
+        <!-- FILTER GENRE (HOVER) -->
         <?php if (!empty($genres)): ?>
         <section>
-            <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
-                <a href="index.php" class="px-4 py-2 rounded-full bg-primaryNeon text-white text-xs font-bold flex-shrink-0 shadow-md shadow-primaryNeon/25">
+            <div class="flex items-center gap-2.5 overflow-x-auto no-scrollbar py-1">
+                <a href="index.php" class="px-4 py-2 rounded-full bg-primaryNeon text-white text-xs font-bold flex-shrink-0 shadow-md shadow-primaryNeon/25 hover:bg-accentNeon hover:shadow-lg hover:shadow-accentNeon/30 hover:-translate-y-0.5 transition-all duration-200">
                     Semua Anime
                 </a>
                 <?php foreach ($genres as $g): ?>
-                    <a href="genre.php?id=<?= intval($g['id']); ?>" class="px-4 py-2 rounded-full bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 hover:border-primaryNeon text-slate-700 dark:text-slate-300 hover:text-primaryNeon text-xs font-bold flex-shrink-0 transition-all">
+                    <a href="genre.php?id=<?= intval($g['id']); ?>" class="px-4 py-2 rounded-full bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 hover:border-primaryNeon hover:bg-primaryNeon/10 dark:hover:bg-primaryNeon/15 text-slate-700 dark:text-slate-300 hover:text-primaryNeon hover:shadow-md hover:shadow-primaryNeon/15 hover:-translate-y-0.5 text-xs font-bold flex-shrink-0 transition-all duration-200">
                         <?= htmlspecialchars($g['nama_genre']); ?>
                     </a>
                 <?php endforeach; ?>
@@ -396,26 +429,31 @@ $featuredAnime = $animeList[0] ?? $apiAnimeList[0] ?? null;
         </section>
         <?php endif; ?>
 
-        <!-- ==================== DAFTAR ANIME ONGOING (API LIVE) ==================== -->
+        <!-- ==================== DAFTAR ANIME ONGOING (API LIVE + PAGINATION) ==================== -->
         <?php if (!empty($apiAnimeList)): ?>
         <section id="anime-api">
-            <div class="flex items-center justify-between mb-6">
+            <div class="flex items-center justify-between gap-3 mb-6 flex-wrap">
                 <h2 class="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white flex items-center gap-2.5">
                     <span class="w-8 h-8 rounded-xl bg-emerald-500/15 text-emerald-400 flex items-center justify-center">
                         <i class="fa-solid fa-bolt"></i>
                     </span>
                     Update Ongoing Terbaru
                 </h2>
-                <span class="text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                    Live Stream
-                </span>
+                <div class="flex items-center gap-2.5">
+                    <span class="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                        Hal <strong class="text-slate-900 dark:text-white"><?= $apiPage; ?></strong>/<?= $totalApiPage; ?>
+                    </span>
+                    <span class="text-[11px] font-bold px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                        Live Stream
+                    </span>
+                </div>
             </div>
 
             <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5">
                 <?php foreach ($apiAnimeList as $apiItem): 
                     $sBadge = getAnimeStatusBadge($apiItem['status']);
                 ?>
-                    <a href="<?= htmlspecialchars($apiItem['detail_url']); ?>" class="group bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 hover:border-primaryNeon rounded-2xl overflow-hidden shadow-md hover:shadow-xl hover:shadow-primaryNeon/10 hover:-translate-y-1 transition-all duration-300 flex flex-col">
+                    <a href="<?= htmlspecialchars($apiItem['detail_url']); ?>" class="group bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 hover:border-primaryNeon rounded-2xl overflow-hidden shadow-md hover:shadow-xl hover:shadow-primaryNeon/15 hover:-translate-y-1 transition-all duration-300 flex flex-col">
                         <div class="relative aspect-[3/4] overflow-hidden bg-slate-900">
                             <div class="absolute top-2.5 left-2.5 right-2.5 z-20 flex items-center gap-1.5 flex-wrap">
                                 <span class="px-2 py-1 rounded-xl backdrop-blur-md border text-[10px] font-extrabold shadow-lg <?= $sBadge['class']; ?>">
@@ -447,18 +485,59 @@ $featuredAnime = $animeList[0] ?? $apiAnimeList[0] ?? null;
                     </a>
                 <?php endforeach; ?>
             </div>
+
+            <?php if ($totalApiPage > 1): ?>
+                <div class="mt-7 flex items-center justify-center gap-2 flex-wrap">
+                    <?php if ($apiPage > 1): ?>
+                        <a href="<?= htmlspecialchars(buildPageUrl(array_merge($baseQuery, ['api_page' => $apiPage - 1]), 'anime-api')); ?>" class="px-3.5 py-2 rounded-xl bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 hover:border-primaryNeon hover:text-primaryNeon hover:-translate-y-0.5 text-xs font-bold transition-all duration-200 flex items-center gap-1.5">
+                            <i class="fa-solid fa-chevron-left text-[10px]"></i> Prev
+                        </a>
+                    <?php else: ?>
+                        <span class="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800/60 text-slate-400 text-xs font-bold cursor-not-allowed flex items-center gap-1.5">
+                            <i class="fa-solid fa-chevron-left text-[10px]"></i> Prev
+                        </span>
+                    <?php endif; ?>
+
+                    <?php for ($p = 1; $p <= $totalApiPage; $p++): ?>
+                        <?php if ($p === $apiPage): ?>
+                            <span class="w-9 h-9 rounded-xl bg-gradient-to-r from-primaryNeon to-accentNeon text-white text-xs font-black shadow-md shadow-primaryNeon/30 flex items-center justify-center">
+                                <?= $p; ?>
+                            </span>
+                        <?php else: ?>
+                            <a href="<?= htmlspecialchars(buildPageUrl(array_merge($baseQuery, ['api_page' => $p]), 'anime-api')); ?>" class="w-9 h-9 rounded-xl bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 hover:border-primaryNeon hover:text-primaryNeon hover:-translate-y-0.5 text-xs font-bold transition-all duration-200 flex items-center justify-center">
+                                <?= $p; ?>
+                            </a>
+                        <?php endif; ?>
+                    <?php endfor; ?>
+
+                    <?php if ($apiPage < $totalApiPage): ?>
+                        <a href="<?= htmlspecialchars(buildPageUrl(array_merge($baseQuery, ['api_page' => $apiPage + 1]), 'anime-api')); ?>" class="px-3.5 py-2 rounded-xl bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 hover:border-primaryNeon hover:text-primaryNeon hover:-translate-y-0.5 text-xs font-bold transition-all duration-200 flex items-center gap-1.5">
+                            Next <i class="fa-solid fa-chevron-right text-[10px]"></i>
+                        </a>
+                    <?php else: ?>
+                        <span class="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800/60 text-slate-400 text-xs font-bold cursor-not-allowed flex items-center gap-1.5">
+                            Next <i class="fa-solid fa-chevron-right text-[10px]"></i>
+                        </span>
+                    <?php endif; ?>
+                </div>
+            <?php endif; ?>
         </section>
         <?php endif; ?>
 
-        <!-- ==================== DAFTAR ANIME KOLEKSI DATABASE ==================== -->
+        <!-- ==================== DAFTAR ANIME KOLEKSI DATABASE (+ PAGINATION) ==================== -->
         <section id="daftar-anime">
-            <div class="flex items-center justify-between mb-6">
+            <div class="flex items-center justify-between gap-3 mb-6 flex-wrap">
                 <h2 class="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white flex items-center gap-2.5">
                     <span class="w-8 h-8 rounded-xl bg-primaryNeon/15 text-primaryNeon flex items-center justify-center">
                         <i class="fa-solid fa-film"></i>
                     </span>
                     Koleksi Anime Pilihan
                 </h2>
+                <?php if ($totalDb > 0): ?>
+                    <span class="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                        Halaman <strong class="text-slate-900 dark:text-white"><?= $dbPage; ?></strong> dari <strong class="text-slate-900 dark:text-white"><?= $totalDbPage; ?></strong> (<?= $totalDb; ?> anime)
+                    </span>
+                <?php endif; ?>
             </div>
 
             <?php if (!empty($animeList)): ?>
@@ -470,7 +549,7 @@ $featuredAnime = $animeList[0] ?? $apiAnimeList[0] ?? null;
                         $rTrend = $anime['rating_trend'] ?? 'same';
                         $sBadge = getAnimeStatusBadge($anime['status'] ?? '');
                     ?>
-                        <a href="<?= htmlspecialchars($anime['detail_url']); ?>" class="group bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 hover:border-primaryNeon rounded-2xl overflow-hidden shadow-md hover:shadow-xl hover:shadow-primaryNeon/10 hover:-translate-y-1 transition-all duration-300 flex flex-col">
+                        <a href="<?= htmlspecialchars($anime['detail_url']); ?>" class="group bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 hover:border-primaryNeon rounded-2xl overflow-hidden shadow-md hover:shadow-xl hover:shadow-primaryNeon/15 hover:-translate-y-1 transition-all duration-300 flex flex-col">
                             <div class="relative aspect-[3/4] overflow-hidden bg-slate-900">
                                 <div class="absolute top-2.5 left-2.5 right-2.5 z-20 flex items-center gap-1.5 flex-wrap">
                                     <div data-rating-badge="<?= $aid; ?>" class="flex items-center gap-1 px-2 py-1 rounded-xl bg-black/80 backdrop-blur-md border border-white/15 shadow-lg">
@@ -507,6 +586,42 @@ $featuredAnime = $animeList[0] ?? $apiAnimeList[0] ?? null;
                         </a>
                     <?php endforeach; ?>
                 </div>
+
+                <?php if ($totalDbPage > 1): ?>
+                    <div class="mt-7 flex items-center justify-center gap-2 flex-wrap">
+                        <?php if ($dbPage > 1): ?>
+                            <a href="<?= htmlspecialchars(buildPageUrl(array_merge($baseQuery, ['page' => $dbPage - 1]), 'daftar-anime')); ?>" class="px-3.5 py-2 rounded-xl bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 hover:border-primaryNeon hover:text-primaryNeon hover:-translate-y-0.5 text-xs font-bold transition-all duration-200 flex items-center gap-1.5">
+                                <i class="fa-solid fa-chevron-left text-[10px]"></i> Prev
+                            </a>
+                        <?php else: ?>
+                            <span class="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800/60 text-slate-400 text-xs font-bold cursor-not-allowed flex items-center gap-1.5">
+                                <i class="fa-solid fa-chevron-left text-[10px]"></i> Prev
+                            </span>
+                        <?php endif; ?>
+
+                        <?php for ($p = 1; $p <= $totalDbPage; $p++): ?>
+                            <?php if ($p === $dbPage): ?>
+                                <span class="w-9 h-9 rounded-xl bg-gradient-to-r from-primaryNeon to-accentNeon text-white text-xs font-black shadow-md shadow-primaryNeon/30 flex items-center justify-center">
+                                    <?= $p; ?>
+                                </span>
+                            <?php else: ?>
+                                <a href="<?= htmlspecialchars(buildPageUrl(array_merge($baseQuery, ['page' => $p]), 'daftar-anime')); ?>" class="w-9 h-9 rounded-xl bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 hover:border-primaryNeon hover:text-primaryNeon hover:-translate-y-0.5 text-xs font-bold transition-all duration-200 flex items-center justify-center">
+                                    <?= $p; ?>
+                                </a>
+                            <?php endif; ?>
+                        <?php endfor; ?>
+
+                        <?php if ($dbPage < $totalDbPage): ?>
+                            <a href="<?= htmlspecialchars(buildPageUrl(array_merge($baseQuery, ['page' => $dbPage + 1]), 'daftar-anime')); ?>" class="px-3.5 py-2 rounded-xl bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 hover:border-primaryNeon hover:text-primaryNeon hover:-translate-y-0.5 text-xs font-bold transition-all duration-200 flex items-center gap-1.5">
+                                Next <i class="fa-solid fa-chevron-right text-[10px]"></i>
+                            </a>
+                        <?php else: ?>
+                            <span class="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800/60 text-slate-400 text-xs font-bold cursor-not-allowed flex items-center gap-1.5">
+                                Next <i class="fa-solid fa-chevron-right text-[10px]"></i>
+                            </span>
+                        <?php endif; ?>
+                    </div>
+                <?php endif; ?>
             <?php else: ?>
                 <div class="p-12 text-center bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 rounded-3xl">
                     <i class="fa-solid fa-ghost text-4xl text-slate-400 mb-3"></i>
