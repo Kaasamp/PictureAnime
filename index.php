@@ -151,7 +151,6 @@ $featuredAnime = $animeList[0] ?? null;
                 <?php if ($navUser && $navBorder): ?>
                     <div class="relative" id="profileMenuWrapper">
                         <button id="profileBtn" type="button" class="flex items-center gap-2.5 pl-1.5 pr-3 py-1 rounded-full bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:border-primaryNeon transition-all">
-                            <!-- Avatar + Border Aktif Ukuran Kecil ('sm') -->
                             <?= renderAvatarWithFrame($navUser['avatar'] ?? '', $navUser['username'], $navBorder, 'sm', $navRank['gradient']); ?>
                             
                             <div class="hidden sm:flex flex-col text-left">
@@ -168,7 +167,6 @@ $featuredAnime = $animeList[0] ?? null;
                         <!-- Popup Dropdown Profil -->
                         <div id="profileDropdown" class="hidden absolute right-0 mt-3 w-72 bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl p-4 z-50">
                             <div class="flex items-center gap-3 pb-3.5 border-b border-slate-200 dark:border-slate-800">
-                                <!-- Avatar + Border Aktif Ukuran Sedang ('md') -->
                                 <?= renderAvatarWithFrame($navUser['avatar'] ?? '', $navUser['username'], $navBorder, 'md', $navRank['gradient']); ?>
                                 
                                 <div class="overflow-hidden flex-1">
@@ -229,35 +227,58 @@ $featuredAnime = $animeList[0] ?? null;
     <!-- ==================== MAIN CONTENT ==================== -->
     <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 flex-grow w-full space-y-10">
 
-        <!-- HERO BANNER -->
+        <!-- HERO BANNER (SPLIT POSTER UTUH) -->
         <?php if ($featuredAnime): 
-            $heroImg = $featuredAnime['image_url'] ?? $featuredAnime['poster'] ?? $featuredAnime['cover'] ?? 'https://placehold.co/1200x500/131b2e/8b5cf6?text=PicterAnime';
+            $heroImg = $featuredAnime['image_url'] ?? $featuredAnime['poster'] ?? $featuredAnime['cover'] ?? 'https://placehold.co/300x420/131b2e/8b5cf6?text=PicterAnime';
         ?>
-        <section class="relative rounded-3xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-2xl bg-slate-900 min-h-[340px] sm:min-h-[400px] flex items-end">
-            <img src="<?= htmlspecialchars($heroImg); ?>" alt="<?= htmlspecialchars($featuredAnime['title'] ?? 'Featured'); ?>" class="absolute inset-0 w-full h-full object-cover opacity-45 scale-105 blur-[1px]">
-            <div class="absolute inset-0 bg-gradient-to-t from-darkBg via-darkBg/75 to-transparent"></div>
-            <div class="absolute inset-0 bg-gradient-to-r from-darkBg via-darkBg/60 to-transparent"></div>
+        <section class="relative rounded-3xl overflow-hidden border border-slate-200 dark:border-slate-800 shadow-2xl bg-slate-900">
+            <!-- Latar Belakang Ambient Blur -->
+            <img src="<?= htmlspecialchars($heroImg); ?>" alt="" aria-hidden="true" class="absolute inset-0 w-full h-full object-cover opacity-35 scale-110 blur-2xl pointer-events-none">
+            <div class="absolute inset-0 bg-gradient-to-r from-darkBg/95 via-darkBg/80 to-darkBg/60"></div>
+            <div class="absolute inset-0 bg-gradient-to-t from-darkBg via-transparent to-darkBg/40"></div>
 
-            <div class="relative z-10 p-6 sm:p-10 max-w-2xl">
-                <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-wider bg-primaryNeon/20 text-primaryNeon border border-primaryNeon/40 mb-3">
-                    <i class="fa-solid fa-sparkles"></i> Rekomendasi Utama
-                </span>
-                <h1 class="text-2xl sm:text-4xl font-black text-white leading-tight">
-                    <?= htmlspecialchars($featuredAnime['title'] ?? 'Judul Anime'); ?>
-                </h1>
-                <p class="text-xs sm:text-sm text-slate-300 mt-3 line-clamp-3 leading-relaxed">
-                    <?= htmlspecialchars(limitText($featuredAnime['synopsis'] ?? $featuredAnime['description'] ?? 'Nikmati streaming anime subtitle Indonesia kualitas HD hanya di PicterAnime.', 180)); ?>
-                </p>
-                <div class="mt-6 flex flex-wrap items-center gap-3">
-                    <a href="detail.php?id=<?= intval($featuredAnime['id']); ?>" class="px-6 py-3 rounded-xl bg-gradient-to-r from-primaryNeon to-accentNeon hover:opacity-90 text-white text-xs font-extrabold shadow-lg shadow-primaryNeon/30 flex items-center gap-2 transition-all">
-                        <i class="fa-solid fa-play"></i> Tonton Sekarang
-                    </a>
-                    <?php if (!empty($featuredAnime['status'])): ?>
-                        <span class="px-4 py-3 rounded-xl bg-white/10 backdrop-blur-md text-white text-xs font-bold border border-white/15">
-                            <?= htmlspecialchars($featuredAnime['status']); ?>
+            <!-- Konten Utama: Teks di Kiri + Poster Utuh di Kanan -->
+            <div class="relative z-10 p-6 sm:p-10 flex flex-col-reverse md:flex-row items-center justify-between gap-6 md:gap-10">
+                
+                <!-- Info Anime (Kiri) -->
+                <div class="flex-1 text-center md:text-left">
+                    <div class="inline-flex items-center gap-2 mb-3 flex-wrap justify-center md:justify-start">
+                        <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-extrabold uppercase tracking-wider bg-primaryNeon/20 text-primaryNeon border border-primaryNeon/40">
+                            <i class="fa-solid fa-sparkles"></i> Rekomendasi Utama
                         </span>
-                    <?php endif; ?>
+                        <?php if (!empty($featuredAnime['rating'])): ?>
+                            <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-amber-500/20 text-amber-400 border border-amber-500/30">
+                                <i class="fa-solid fa-star text-[10px]"></i> <?= htmlspecialchars($featuredAnime['rating']); ?>
+                            </span>
+                        <?php endif; ?>
+                    </div>
+
+                    <h1 class="text-2xl sm:text-4xl font-black text-white leading-tight">
+                        <?= htmlspecialchars($featuredAnime['title'] ?? 'Judul Anime'); ?>
+                    </h1>
+
+                    <p class="text-xs sm:text-sm text-slate-300 mt-3 line-clamp-3 leading-relaxed max-w-2xl mx-auto md:mx-0">
+                        <?= htmlspecialchars(limitText($featuredAnime['synopsis'] ?? $featuredAnime['description'] ?? 'Nikmati streaming anime subtitle Indonesia kualitas HD hanya di PicterAnime.', 200)); ?>
+                    </p>
+
+                    <div class="mt-6 flex flex-wrap items-center justify-center md:justify-start gap-3">
+                        <a href="detail.php?id=<?= intval($featuredAnime['id']); ?>" class="px-6 py-3 rounded-xl bg-gradient-to-r from-primaryNeon to-accentNeon hover:opacity-90 text-white text-xs font-extrabold shadow-lg shadow-primaryNeon/30 flex items-center gap-2 transition-all">
+                            <i class="fa-solid fa-play"></i> Tonton Sekarang
+                        </a>
+                        <?php if (!empty($featuredAnime['status'])): ?>
+                            <span class="px-4 py-3 rounded-xl bg-white/10 backdrop-blur-md text-white text-xs font-bold border border-white/15">
+                                <?= htmlspecialchars($featuredAnime['status']); ?>
+                            </span>
+                        <?php endif; ?>
+                    </div>
                 </div>
+
+                <!-- Poster Utuh Tanpa Terpotong (Kanan) -->
+                <a href="detail.php?id=<?= intval($featuredAnime['id']); ?>" class="group relative w-44 sm:w-52 md:w-56 aspect-[3/4] rounded-2xl overflow-hidden border-2 border-white/15 shadow-2xl flex-shrink-0 bg-slate-950">
+                    <img src="<?= htmlspecialchars($heroImg); ?>" alt="<?= htmlspecialchars($featuredAnime['title'] ?? 'Featured'); ?>" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500">
+                    <div class="absolute inset-0 ring-1 ring-inset ring-white/10 rounded-2xl pointer-events-none"></div>
+                </a>
+
             </div>
         </section>
         <?php endif; ?>
