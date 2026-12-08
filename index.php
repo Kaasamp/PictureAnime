@@ -174,9 +174,7 @@ $featuredAnime = $animeList[0] ?? null;
                 <a href="genre.php" class="hover:text-primaryNeon transition-colors flex items-center gap-1.5">
                     <i class="fa-solid fa-layer-group"></i> Genre
                 </a>
-                <a href="chat.php" class="hover:text-primaryNeon transition-colors flex items-center gap-1.5">
-                    <i class="fa-solid fa-comments"></i> Komunitas
-                </a>
+             
             </nav>
 
             <!-- Search Bar + Theme Toggle + Profil Border -->
