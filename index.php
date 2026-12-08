@@ -11,12 +11,12 @@ if (!$conn) {
     die("Koneksi database gagal: " . mysqli_connect_error());
 }
 
-// Sertakan file funtion.php untuk mengambil fungsi genre & helper lainnya
+// Sertakan file funtion.php untuk mengambil fungsi genre, riwayat, & rank
 require_once 'funtion.php';
 
-// Ambil semua data anime dari tabel 'anime_list' (termasuk score)
+// Ambil semua data anime dari tabel 'anime_list'
 $query = "SELECT * FROM anime_list ORDER BY id DESC";
-$result = mysqli_query($conn,$query);
+$result = mysqli_query($conn, $query);
 
 $animeList = [];
 if ($result) {
@@ -39,7 +39,6 @@ $genres_list = getAllGenres();
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Picter Anime - Nonton Anime Sub Indo & English</title>
-    <!-- pavicon -->
     <link rel="icon" type="image/png" href="assets/img/PicterAnimeLogo.png">
     
     <!-- Script Anti-Kedip: Cek Tema Sebelum Halaman Dimuat -->
@@ -71,7 +70,7 @@ $genres_list = getAllGenres();
     <!-- FontAwesome Icons -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <!-- Google Fonts Inter -->
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
     <style>
         body { font-family: 'Inter', sans-serif; }
         ::-webkit-scrollbar { width: 8px; }
@@ -98,7 +97,7 @@ $genres_list = getAllGenres();
                 <a href="#genres" class="text-slate-600 dark:text-slate-300 hover:text-primaryNeon dark:hover:text-primaryNeon transition-colors">Genres</a>
             </nav>
 
-            <!-- Expandable Search, Theme Switch & Actions -->
+            <!-- Expandable Search, Theme Switch & Profile -->
             <div class="flex items-center gap-2.5 sm:gap-3">
                 <!-- Expandable Search Box Wrapper -->
                 <div id="searchContainer" class="relative flex items-center group">
@@ -121,26 +120,42 @@ $genres_list = getAllGenres();
                 </button>
 
                 <!-- Profil Dropdown Menu Wrapper -->
+                <?php
+                $current_nav_avatar = '';
+                $navRank = null;
+                if (isset($_SESSION['login']) && $_SESSION['login'] === true) {
+                    $nav_uid = $_SESSION['user_id'] ?? $_SESSION['id'] ?? 0;
+                    $nav_query = mysqli_query($conn, "SELECT avatar, xp FROM users WHERE id = '$nav_uid' LIMIT 1");
+                    $userXp = 0;
+                    if ($nav_query && mysqli_num_rows($nav_query) > 0) {
+                        $nav_data = mysqli_fetch_assoc($nav_query);
+                        $current_nav_avatar = $nav_data['avatar'] ?? '';
+                        $userXp = (int)($nav_data['xp'] ?? 0);
+                    }
+                    if (function_exists('getUserRankData')) {
+                        $navRank = getUserRankData($userXp);
+                    }
+                }
+                ?>
                 <div class="relative">
                     <button id="profileBtn" class="group flex items-center gap-2 p-1.5 pl-3 rounded-full bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700/80 hover:border-primaryNeon shadow-sm transition-all">
-                        <span class="hidden sm:inline text-xs font-semibold text-slate-700 dark:text-slate-300 group-hover:text-primaryNeon dark:group-hover:text-white max-w-[100px] truncate">
-                            <?= (isset($_SESSION['login']) && $_SESSION['login'] === true) ? htmlspecialchars($_SESSION['username']) : 'Akun'; ?>
-                        </span>
+                        
+                        <!-- Nama & Badge Rank di Navbar -->
+                        <div class="hidden sm:flex items-center gap-1.5">
+                            <span class="text-xs font-semibold text-slate-700 dark:text-slate-200 group-hover:text-primaryNeon dark:group-hover:text-white max-w-[100px] truncate">
+                                <?= (isset($_SESSION['login']) && $_SESSION['login'] === true) ? htmlspecialchars($_SESSION['username']) : 'Akun'; ?>
+                            </span>
+
+                            <?php if ($navRank): ?>
+                                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gradient-to-r <?= $navRank['gradient']; ?> text-white text-[9px] font-black uppercase tracking-wider shadow-sm">
+                                    <i class="fa-solid <?= $navRank['icon']; ?> text-[8px]"></i>
+                                    <?= htmlspecialchars($navRank['rank']); ?>
+                                </span>
+                            <?php endif; ?>
+                        </div>
                         
                         <!-- Avatar / Foto Profil di Navbar -->
                         <div class="w-8 h-8 rounded-full overflow-hidden bg-gradient-to-tr from-primaryNeon to-accentNeon flex items-center justify-center text-white shadow-inner flex-shrink-0">
-                            <?php 
-                            $current_nav_avatar = '';
-                            if (isset($_SESSION['login']) && $_SESSION['login'] === true) {
-                                $nav_uid = $_SESSION['user_id'] ?? $_SESSION['id'] ?? 0;
-                                $nav_query = mysqli_query($conn, "SELECT avatar FROM users WHERE id = '$nav_uid' LIMIT 1");
-                                if ($nav_query && mysqli_num_rows($nav_query) > 0) {
-                                    $nav_data = mysqli_fetch_assoc($nav_query);
-                                    $current_nav_avatar = $nav_data['avatar'] ?? '';
-                                }
-                            }
-                            ?>
-
                             <?php if (!empty($current_nav_avatar) && file_exists($current_nav_avatar)): ?>
                                 <img src="<?= htmlspecialchars($current_nav_avatar); ?>" alt="Avatar" class="w-full h-full object-cover">
                             <?php elseif (isset($_SESSION['login']) && $_SESSION['login'] === true): ?>
@@ -163,11 +178,23 @@ $genres_list = getAllGenres();
                                         <?= strtoupper(substr($_SESSION['username'], 0, 1)); ?>
                                     <?php endif; ?>
                                 </div>
-                                <div class="min-w-0">
+                                <div class="min-w-0 flex-1">
                                     <p class="text-[11px] text-slate-500 dark:text-slate-400 uppercase tracking-wider font-medium">Masuk Sebagai</p>
-                                    <p class="font-bold text-slate-900 dark:text-white text-sm truncate"><?= htmlspecialchars($_SESSION['username']); ?></p>
+                                    
+                                    <!-- Nama & Badge Rank Sejajar -->
+                                    <div class="flex items-center gap-2 mt-0.5">
+                                        <p class="font-bold text-slate-900 dark:text-white text-sm truncate"><?= htmlspecialchars($_SESSION['username']); ?></p>
+                                        <?php if ($navRank): ?>
+                                            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-gradient-to-r <?= $navRank['gradient']; ?> text-white text-[9px] font-black uppercase tracking-wider shadow-sm flex-shrink-0">
+                                                <i class="fa-solid <?= $navRank['icon']; ?> text-[8px]"></i>
+                                                Rank <?= htmlspecialchars($navRank['rank']); ?>
+                                            </span>
+                                        <?php endif; ?>
+                                    </div>
+
+                                    <!-- Badge Role -->
                                     <span class="inline-flex items-center gap-1 mt-1 px-2 py-0.5 bg-primaryNeon/15 text-primaryNeon border border-primaryNeon/30 rounded-full text-[10px] font-bold uppercase">
-                                        <i class="fa-solid fa-shield-halved text-[9px]"></i> <?= htmlspecialchars($_SESSION['role']); ?>
+                                        <i class="fa-solid fa-shield-halved text-[9px]"></i> <?= htmlspecialchars($_SESSION['role'] ?? 'member'); ?>
                                     </span>
                                 </div>
                             </div>
@@ -407,7 +434,6 @@ $genres_list = getAllGenres();
             }
         }
 
-        // Set ikon awal saat halaman dibuka
         updateThemeIcon();
 
         themeToggleBtn.addEventListener('click', () => {
@@ -510,130 +536,6 @@ $genres_list = getAllGenres();
             }, 3000);
         }
     </script>
-
-
-
-// Memuat katalog anime otomatis dari AnimeDoc
-document.addEventListener("DOMContentLoaded", async function () {
-    const grid = document.getElementById("animeGrid");
-    if (!grid) return;
-
-    grid.innerHTML = `
-        <div class="col-span-full text-center py-10 text-slate-400">
-            <i class="fa-solid fa-spinner fa-spin text-2xl mb-3"></i>
-            <p>Sedang memuat anime...</p>
-        </div>
-    `;
-
-    function escapeHTML(value) {
-        return String(value ?? "").replace(/[&<>"']/g, char => ({
-            "&": "&amp;",
-            "<": "&lt;",
-            ">": "&gt;",
-            '"': "&quot;",
-            "'": "&#039;"
-        })[char]);
-    }
-
-    try {
-        const response = await fetch("api-anime.php", {
-            method: "GET",
-            headers: {
-                "Accept": "application/json"
-            },
-            cache: "no-store"
-        });
-
-        const raw = await response.text();
-
-        let result;
-
-        try {
-            result = JSON.parse(raw);
-        } catch (e) {
-            console.error("Respons PHP bukan JSON:", raw);
-            throw new Error(
-                "PHP mengirim error HTML. Periksa pesan error di Console."
-            );
-        }
-
-        if (!response.ok) {
-            throw new Error(result.message || "HTTP " + response.status);
-        }
-
-        if (!result.success) {
-            throw new Error(result.message || "API gagal mengambil data.");
-        }
-
-        const animeList = result.data?.anime;
-
-        if (!Array.isArray(animeList) || animeList.length === 0) {
-            throw new Error("Daftar anime kosong dari API.");
-        }
-
-        grid.innerHTML = "";
-
-        animeList.forEach(anime => {
-            const card = document.createElement("div");
-
-            card.className =
-                "anime-card group bg-white dark:bg-cardBg rounded-2xl " +
-                "overflow-hidden border border-slate-200 dark:border-slate-800 " +
-                "shadow-md hover:border-primaryNeon/50 transition-all flex flex-col";
-
-            const title = escapeHTML(anime.title);
-            const image = escapeHTML(anime.image_url);
-            const score = escapeHTML(anime.score || "Belum ada");
-
-            card.innerHTML = `
-                <div class="relative aspect-[3/4] overflow-hidden">
-                    <img
-                        src="${image}"
-                        alt="${title}"
-                        loading="lazy"
-                        class="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500"
-                        onerror="this.src='https://placehold.co/300x400/131b2e/ffffff?text=No+Image'">
-
-                    <div class="absolute top-3 left-3 bg-darkBg/80 px-2.5 py-1 rounded-lg text-xs font-bold text-amber-400 border border-slate-700">
-                        <i class="fa-solid fa-star"></i> ${score}
-                    </div>
-                </div>
-
-                <div class="p-4 flex flex-col flex-grow">
-                    <div class="text-xs text-primaryNeon font-semibold mb-1">
-                        AnimeDoc
-                    </div>
-                    <h3 class="font-bold text-slate-900 dark:text-slate-100 line-clamp-2">
-                        ${title}
-                    </h3>
-                    <span class="text-xs text-slate-500 mt-2">
-                        Detail Anime
-                    </span>
-                </div>
-            `;
-
-            grid.appendChild(card);
-        });
-
-    } catch (error) {
-        console.error("API Anime Error:", error);
-
-        grid.innerHTML = `
-            <div class="col-span-full text-center py-10 text-red-400">
-                <i class="fa-solid fa-triangle-exclamation text-2xl mb-3"></i>
-                <p>Gagal memuat anime otomatis.</p>
-                <p class="text-xs text-slate-400 mt-2">
-                    ${escapeHTML(error.message)}
-                </p>
-                <button onclick="location.reload()"
-                    class="mt-4 px-5 py-2 bg-primaryNeon text-white rounded-lg">
-                    Coba Lagi
-                </button>
-            </div>
-        `;
-    }
-});
-
 
 <?php include 'footer.php'; ?>
 
