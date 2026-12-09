@@ -558,3 +558,41 @@ function addWatchExp($conn, $user_id, $xp_gain = 25) {
     }
     return false;
 }
+
+function fetchMovieListApi($page = 1) {
+    $page = max(1, intval($page));
+    $cacheDir = __DIR__ . '/cache_movie';
+    if (!is_dir($cacheDir)) @mkdir($cacheDir, 0755, true);
+
+    $cacheFile = $cacheDir . '/page_' . $page . '.json';
+    if (file_exists($cacheFile) && (time() - filemtime($cacheFile)) < 600) {
+        $cached = json_decode(file_get_contents($cacheFile), true);
+        if (is_array($cached)) return $cached;
+    }
+
+    // Endpoint sesuai dokumentasi: /anime/stream/movie/:page?
+    $url = "https://www.sankavollerei.web.id/anime/stream/movie/" . ($page > 1 ? $page : '');
+
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_FOLLOWLOCATION => true,
+        CURLOPT_SSL_VERIFYPEER => false,
+        CURLOPT_TIMEOUT        => 10,
+        CURLOPT_USERAGENT      => 'PicterAnime/1.0'
+    ]);
+    $res  = curl_exec($ch);
+    $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+
+    if ($res !== false && $code === 200) {
+        $decoded = json_decode($res, true);
+        // Menyesuaikan struktur data response API
+        $data = $decoded['data']['animeList'] ?? $decoded['data'] ?? [];
+        if (!empty($data)) {
+            @file_put_contents($cacheFile, json_encode($data));
+            return $data;
+        }
+    }
+    return [];
+}

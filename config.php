@@ -8,7 +8,7 @@
 define('ANIMEDOC_BASE_URL', 'https://api.animedoc.cloud');
 
 // Masukkan API Key BARU hasil rotasi di sini.
-define('ANIMEDOC_API_KEY', 'MASUKKAN_API_KEY_BARU');
+define('ad_live_sWJ2chguzsXWAjL2XnklhN6WUlAdso_a36-G0J1EaFc', '');
 
 $GLOBALS['animedoc_last_error'] = '';
 

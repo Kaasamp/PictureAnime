@@ -2,7 +2,6 @@
 session_start();
 require_once 'funtion.php';
 
-// Gunakan koneksi dari funtion.php jika sudah ada, jika belum buat koneksi baru
 if (!isset($conn) || !$conn) {
     $conn = mysqli_connect("localhost", "root", "", "db_picteranime");
     if (!$conn) {
@@ -10,7 +9,7 @@ if (!isset($conn) || !$conn) {
     }
 }
 
-// Helper panggil API dengan cache 10 menit agar loading detail cepat
+// Helper panggil API dengan header browser + fallback endpoint + cache 10 menit
 function fetchDetailApi($slug) {
     $cacheDir = __DIR__ . '/cache_detail';
     if (!is_dir($cacheDir)) @mkdir($cacheDir, 0755, true);
@@ -18,48 +17,69 @@ function fetchDetailApi($slug) {
     $cacheFile = $cacheDir . '/' . md5($slug) . '.json';
     if (file_exists($cacheFile) && (time() - filemtime($cacheFile)) < 600) {
         $cached = json_decode(file_get_contents($cacheFile), true);
-        if (is_array($cached)) return $cached;
+        if (is_array($cached) && !empty($cached)) return $cached;
     }
 
-    $url = "https://www.sankavollerei.web.id/anime/anime/" . urlencode($slug);
-    $ch  = curl_init($url);
-    curl_setopt_array($ch, [
-        CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_FOLLOWLOCATION => true,
-        CURLOPT_SSL_VERIFYPEER => false,
-        CURLOPT_TIMEOUT        => 10,
-        CURLOPT_USERAGENT      => 'PicterAnime/1.0'
-    ]);
-    $res  = curl_exec($ch);
-    $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-    curl_close($ch);
+    $endpoints = [
+        "https://www.sankavollerei.web.id/anime/anime/" . rawurlencode($slug),
+        "https://www.sankavollerei.web.id/anime/animekompi/anime/" . rawurlencode($slug),
+    ];
 
-    if ($res !== false && $code === 200) {
-        $decoded = json_decode($res, true);
-        if (!empty($decoded['data'])) {
-            @file_put_contents($cacheFile, json_encode($decoded['data']));
-            return $decoded['data'];
+    foreach ($endpoints as $url) {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_FOLLOWLOCATION => true,
+            CURLOPT_SSL_VERIFYPEER => false,
+            CURLOPT_TIMEOUT        => 12,
+            CURLOPT_USERAGENT      => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+            CURLOPT_HTTPHEADER     => [
+                'Accept: application/json, text/plain, */*',
+                'Referer: https://www.sankavollerei.web.id/'
+            ]
+        ]);
+        $res  = curl_exec($ch);
+        $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+
+        if ($res !== false && $code === 200) {
+            $decoded = json_decode($res, true);
+            $data    = $decoded['data'] ?? $decoded ?? [];
+            if (is_array($data) && (!empty($data['title']) || !empty($data['episodeList']))) {
+                @file_put_contents($cacheFile, json_encode($data), LOCK_EX);
+                return $data;
+            }
         }
+    }
+
+    if (file_exists($cacheFile)) {
+        return json_decode(file_get_contents($cacheFile), true) ?? [];
     }
     return [];
 }
 
 // ==================== 1. DETEKSI MODE (API SLUG VS DATABASE ID) ====================
-$slug    = trim($_GET['slug'] ?? '');
-$id      = isset($_GET['id']) ? intval($_GET['id']) : 0;
+$rawId   = trim((string)($_GET['id'] ?? ''));
+$slug    = trim((string)($_GET['slug'] ?? $_GET['animeId'] ?? ''));
+
+// Jika parameter ?id= berisi teks slug (bukan angka), otomatis alihkan sebagai slug API
+if ($slug === '' && $rawId !== '' && !ctype_digit($rawId)) {
+    $slug = $rawId;
+}
+
+$id      = ($slug === '' && ctype_digit($rawId)) ? intval($rawId) : 0;
 $isApi   = ($slug !== '');
-$user_id = $_SESSION['user_id'] ?? $_SESSION['id'] ?? null;
+$user_id = (int)($_SESSION['user_id'] ?? $_SESSION['id'] ?? 0);
 
 $anime             = null;
 $uploaded_episodes = [];
-$max_episode       = 12;
+$max_episode       = 0;
 $api_episodes      = [];
 
 if ($isApi) {
     // --- AMBIL DATA DARI API ---
     $apiData = fetchDetailApi($slug);
     if (!empty($apiData)) {
-        // Gabungkan paragraf sinopsis jika berbentuk array
         $rawSynopsis = $apiData['synopsis'] ?? '';
         if (is_array($rawSynopsis)) {
             $rawSynopsis = !empty($rawSynopsis['paragraphs'])
@@ -72,16 +92,16 @@ if ($isApi) {
             'slug'      => $slug,
             'title'     => $apiData['title'] ?? 'Anime Tidak Ditemukan',
             'synopsis'  => $rawSynopsis ?: 'Belum ada sinopsis untuk anime ini.',
-            'image_url' => $apiData['poster'] ?? 'https://placehold.co/300x400/131b2e/ffffff?text=Not+Found',
+            'image_url' => $apiData['poster'] ?? $apiData['image'] ?? 'https://placehold.co/300x400/131b2e/ffffff?text=Not+Found',
             'score'     => !empty($apiData['score']) ? $apiData['score'] : 'N/A',
             'type'      => $apiData['type'] ?? 'TV Series',
             'status'    => $apiData['status'] ?? 'Sub Indo'
         ];
 
-        // Balik urutan episode dari Ep 1 ke terbaru (karena API biasanya mengurutkan dari terbaru)
-        $api_episodes = array_reverse($apiData['episodeList'] ?? []);
+        $rawEpList    = $apiData['episodeList'] ?? $apiData['episodes'] ?? [];
+        $api_episodes = array_reverse($rawEpList);
     }
-} else {
+} elseif ($id > 0) {
     // --- AMBIL DATA DARI DATABASE LOKAL ---
     $result = mysqli_query($conn, "SELECT * FROM anime_list WHERE id = $id LIMIT 1");
     if ($result && mysqli_num_rows($result) > 0) {
@@ -94,7 +114,7 @@ if ($isApi) {
     while ($epQuery && $ep = mysqli_fetch_assoc($epQuery)) {
         $uploaded_episodes[] = intval($ep['episode_number']);
     }
-    $max_episode = !empty($uploaded_episodes) ? max($uploaded_episodes) : 12;
+    $max_episode = !empty($uploaded_episodes) ? max($uploaded_episodes) : 0;
 }
 
 // Fallback jika data tidak ditemukan
@@ -102,7 +122,7 @@ if (!$anime) {
     $anime = [
         'id'        => 0,
         'title'     => 'Anime Tidak Ditemukan',
-        'synopsis'  => 'Maaf, data anime tidak ditemukan.',
+        'synopsis'  => 'Maaf, data anime tidak ditemukan atau server API sedang sibuk. Silakan muat ulang halaman.',
         'image_url' => 'https://placehold.co/300x400/131b2e/ffffff?text=Not+Found',
         'score'     => '0.0',
         'type'      => 'TV Series',
@@ -110,51 +130,35 @@ if (!$anime) {
     ];
 }
 
-// ==================== 2. PROSES KLIK EPISODE & CEK IKLAN 30 MENIT ====================
+// ==================== 2. PROSES KLIK EPISODE ====================
 if (isset($_GET['action']) && $_GET['action'] === 'play') {
-    if (!$user_id) {
+    if ($user_id <= 0) {
         header("Location: login.php");
         exit;
     }
 
-    // Cek masa aktif iklan 30 menit
-    $needAd   = false;
-    $check_ad = mysqli_query($conn, "SELECT ad_expires_at FROM users WHERE id = '" . intval($user_id) . "' LIMIT 1");
-    if ($check_ad && $row_ad = mysqli_fetch_assoc($check_ad)) {
-        $ad_expires = $row_ad['ad_expires_at'];
-        if (empty($ad_expires) || date('Y-m-d H:i:s') > $ad_expires) {
-            $needAd = true;
-        }
-    }
-
     if ($isApi && !empty($_GET['ep_slug'])) {
-        // Alur Putar Episode API
-        $epSlug = $_GET['ep_slug'];
-        if ($needAd) {
-            header("Location: watch_ad.php?slug=" . urlencode($slug) . "&ep_slug=" . urlencode($epSlug));
-            exit;
-        }
+        $epSlug = trim($_GET['ep_slug']);
         header("Location: watch.php?ep_slug=" . urlencode($epSlug));
         exit;
 
-    } elseif (!$isApi && isset($_GET['ep'])) {
-        // Alur Putar Episode Database Lokal
-        $target_ep = intval($_GET['ep']);
-
-        // Catat / update watch_history
-        $cek_history = mysqli_query($conn, "SELECT id FROM watch_history WHERE user_id = '" . intval($user_id) . "' AND anime_id = $id LIMIT 1");
-        if ($cek_history && mysqli_num_rows($cek_history) > 0) {
-            mysqli_query($conn, "UPDATE watch_history SET episode_number = '$target_ep', updated_at = NOW() WHERE user_id = '" . intval($user_id) . "' AND anime_id = $id");
-        } else {
-            mysqli_query($conn, "INSERT INTO watch_history (user_id, anime_id, episode_number, watch_time, updated_at) VALUES ('" . intval($user_id) . "', '$id', '$target_ep', 0, NOW())");
-        }
-
-        if ($needAd) {
-            header("Location: watch_ad.php?id=$id&ep=$target_ep");
-            exit;
-        }
-        header("Location: watch.php?id=$id&ep=$target_ep");
+    } elseif (!$isApi && $id > 0 && isset($_GET['ep'])) {
+        $target_ep = max(1, intval($_GET['ep']));
+        header("Location: watch.php?id={$id}&ep={$target_ep}");
         exit;
+    }
+}
+
+// Cek status favorit user
+$favTargetId = $isApi ? $slug : ($id > 0 ? (string)$id : '');
+$isFavorited = false;
+if ($user_id > 0 && $favTargetId !== '') {
+    $cekFav = @$conn->prepare("SELECT id FROM favorites WHERE user_id = ? AND anime_id = ? LIMIT 1");
+    if ($cekFav) {
+        $cekFav->bind_param("is", $user_id, $favTargetId);
+        $cekFav->execute();
+        $isFavorited = $cekFav->get_result()->num_rows > 0;
+        $cekFav->close();
     }
 }
 ?>
@@ -164,6 +168,9 @@ if (isset($_GET['action']) && $_GET['action'] === 'play') {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title><?= htmlspecialchars($anime['title']); ?> - Picter Anime</title>
+    <script>
+        document.documentElement.classList.toggle('dark', localStorage.getItem('theme') !== 'light');
+    </script>
     <script src="https://cdn.tailwindcss.com"></script>
     <script>
         tailwind.config = {
@@ -189,38 +196,57 @@ if (isset($_GET['action']) && $_GET['action'] === 'play') {
         ::-webkit-scrollbar-thumb { background: #1f293d; border-radius: 4px; }
     </style>
 </head>
-<body class="bg-darkBg text-slate-100 min-h-screen selection:bg-primaryNeon selection:text-white">
+<body class="bg-slate-50 text-slate-900 dark:bg-darkBg dark:text-slate-100 min-h-screen selection:bg-primaryNeon selection:text-white transition-colors duration-300">
 
     <!-- Header Navbar -->
-    <header class="sticky top-0 z-50 bg-darkBg/80 backdrop-blur-md border-b border-slate-800">
+    <header class="sticky top-0 z-50 bg-white/85 dark:bg-darkBg/80 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between">
             <div class="flex items-center gap-3 cursor-pointer" onclick="window.location.href='index.php'">
                 <img src="assets/img/PicterAnimeLogo.png" alt="Picter Anime Logo" class="h-20 sm:h-24 w-37 object-contain">
             </div>
-            <a href="index.php" class="px-5 py-2.5 bg-slate-800/80 hover:bg-slate-700 text-slate-200 text-sm font-semibold rounded-xl border border-slate-700 flex items-center gap-2 transition-all">
-                <i class="fa-solid fa-arrow-left"></i> Kembali
-            </a>
+            <div class="flex items-center gap-3">
+                <button id="themeToggleBtn" type="button" class="w-10 h-10 rounded-full bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-amber-400 hover:border-primaryNeon transition-all" title="Ganti Tema">
+                    <i id="themeIcon" class="fa-solid fa-sun"></i>
+                </button>
+                <a href="index.php" class="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800/80 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-sm font-semibold rounded-xl border border-slate-300 dark:border-slate-700 flex items-center gap-2 transition-all">
+                    <i class="fa-solid fa-arrow-left"></i> Kembali
+                </a>
+            </div>
         </div>
     </header>
 
     <!-- Main Content Detail -->
     <main class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-        <div class="bg-cardBg border border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl flex flex-col md:flex-row gap-8">
+        <div class="bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl flex flex-col md:flex-row gap-8">
             
             <!-- Poster & Tombol Aksi -->
             <div class="w-full md:w-72 flex-shrink-0 flex flex-col gap-4">
-                <div class="rounded-2xl overflow-hidden border border-slate-700 shadow-xl aspect-[3/4]">
+                <div class="rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 shadow-xl aspect-[3/4]">
                     <img src="<?= htmlspecialchars($anime['image_url']); ?>" alt="<?= htmlspecialchars($anime['title']); ?>" class="w-full h-full object-cover">
                 </div>
 
-                <?php if (!$isApi): ?>
+                <?php if ($favTargetId !== ''): ?>
                 <div class="flex flex-col gap-2.5">
-                    <button onclick="openRatingModal()" class="w-full py-3 bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-amber-400 text-amber-400 font-bold text-xs rounded-xl shadow transition-all flex items-center justify-center gap-2">
-                        <i class="fa-solid fa-star"></i> Beri Rating Anime
-                    </button>
+                    <?php if ($isApi && !empty($api_episodes)): 
+                        $firstEpSlug = $api_episodes[0]['episodeId'] ?? $api_episodes[0]['slug'] ?? '';
+                    ?>
+                        <a href="watch.php?ep_slug=<?= urlencode($firstEpSlug); ?>" class="w-full py-3 bg-gradient-to-r from-primaryNeon to-accentNeon hover:opacity-90 text-white font-extrabold text-xs rounded-xl shadow-lg shadow-primaryNeon/25 transition-all flex items-center justify-center gap-2">
+                            <i class="fa-solid fa-play"></i> Mulai Nonton (Ep 1)
+                        </a>
+                    <?php elseif (!$isApi && !empty($uploaded_episodes)): ?>
+                        <a href="watch.php?id=<?= intval($anime['id']); ?>&ep=<?= intval($uploaded_episodes[0]); ?>" class="w-full py-3 bg-gradient-to-r from-primaryNeon to-accentNeon hover:opacity-90 text-white font-extrabold text-xs rounded-xl shadow-lg shadow-primaryNeon/25 transition-all flex items-center justify-center gap-2">
+                            <i class="fa-solid fa-play"></i> Mulai Nonton (Ep <?= intval($uploaded_episodes[0]); ?>)
+                        </a>
+                    <?php endif; ?>
 
-                    <button onclick="toggleFavorite(<?= intval($anime['id']); ?>)" id="favBtn" class="w-full py-3 bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-accentNeon text-slate-200 hover:text-accentNeon font-bold text-xs rounded-xl shadow transition-all flex items-center justify-center gap-2">
-                        <i class="fa-solid fa-heart text-accentNeon" id="favIcon"></i> <span id="favText">Tambah ke Favorit</span>
+                    <button type="button" id="favBtn"
+                        data-id="<?= htmlspecialchars($favTargetId); ?>"
+                        data-title="<?= htmlspecialchars($anime['title']); ?>"
+                        data-image="<?= htmlspecialchars($anime['image_url']); ?>"
+                        data-score="<?= htmlspecialchars($anime['score'] ?? '8.5'); ?>"
+                        class="w-full py-3 border font-bold text-xs rounded-xl shadow transition-all flex items-center justify-center gap-2 cursor-pointer <?= $isFavorited ? 'bg-accentNeon/15 border-accentNeon text-accentNeon' : 'bg-slate-100 dark:bg-slate-900 hover:bg-slate-200 dark:hover:bg-slate-800 border-slate-300 dark:border-slate-700 hover:border-accentNeon text-slate-800 dark:text-slate-200 hover:text-accentNeon'; ?>">
+                        <i class="<?= $isFavorited ? 'fa-solid' : 'fa-regular'; ?> fa-heart text-accentNeon" id="favIcon"></i>
+                        <span id="favText"><?= $isFavorited ? 'Tersimpan di Favorit' : 'Tambah ke Favorit'; ?></span>
                     </button>
                 </div>
                 <?php endif; ?>
@@ -230,21 +256,21 @@ if (isset($_GET['action']) && $_GET['action'] === 'play') {
             <div class="flex-grow flex flex-col justify-between">
                 <div>
                     <div class="flex items-center gap-3 mb-3 flex-wrap">
-                        <span class="px-3 py-1 bg-amber-400/10 border border-amber-400/20 text-amber-400 rounded-full text-xs font-bold flex items-center gap-1.5">
+                        <span class="px-3 py-1 bg-amber-400/15 border border-amber-400/30 text-amber-500 dark:text-amber-400 rounded-full text-xs font-bold flex items-center gap-1.5">
                             <i class="fa-solid fa-star"></i> <?= htmlspecialchars($anime['score'] ?? '8.0'); ?>
                         </span>
-                        <span class="px-3 py-1 bg-purple-500/10 border border-purple-500/20 text-purple-400 rounded-full text-xs font-bold">
+                        <span class="px-3 py-1 bg-purple-500/15 border border-purple-500/30 text-purple-600 dark:text-purple-400 rounded-full text-xs font-bold">
                             <?= htmlspecialchars($anime['type']); ?>
                         </span>
-                        <span class="px-3 py-1 bg-slate-800 text-slate-300 rounded-full text-xs font-medium">
+                        <span class="px-3 py-1 bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-full text-xs font-medium">
                             <?= htmlspecialchars($anime['status']); ?>
                         </span>
                     </div>
 
-                    <h1 class="text-3xl sm:text-4xl font-extrabold text-white mb-4"><?= htmlspecialchars($anime['title']); ?></h1>
+                    <h1 class="text-2xl sm:text-4xl font-extrabold text-slate-900 dark:text-white mb-4"><?= htmlspecialchars($anime['title']); ?></h1>
 
-                    <h3 class="text-sm font-semibold text-slate-400 uppercase tracking-wider mb-2">Sinopsis:</h3>
-                    <p class="text-slate-300 text-sm sm:text-base leading-relaxed mb-6 whitespace-pre-line">
+                    <h3 class="text-sm font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">Sinopsis:</h3>
+                    <p class="text-slate-700 dark:text-slate-300 text-sm sm:text-base leading-relaxed mb-6 whitespace-pre-line">
                         <?= htmlspecialchars($anime['synopsis']); ?>
                     </p>
                 </div>
@@ -252,7 +278,7 @@ if (isset($_GET['action']) && $_GET['action'] === 'play') {
                 <!-- Pilihan Episode Dinamis (API vs Database) -->
                 <div>
                     <div class="flex items-center justify-between mb-3">
-                        <h3 class="text-sm font-bold text-white flex items-center gap-2">
+                        <h3 class="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
                             <i class="fa-solid fa-list text-primaryNeon"></i> Daftar Episode
                         </h3>
                     </div>
@@ -260,89 +286,109 @@ if (isset($_GET['action']) && $_GET['action'] === 'play') {
                     <?php if ($isApi): ?>
                         <!-- Daftar Episode dari API -->
                         <?php if (!empty($api_episodes)): ?>
-                            <div class="grid grid-cols-3 sm:grid-cols-5 gap-2.5 max-h-56 overflow-y-auto p-1.5 bg-slate-950/40 rounded-2xl border border-slate-800/80">
+                            <div class="grid grid-cols-3 sm:grid-cols-5 gap-2.5 max-h-60 overflow-y-auto p-2 bg-slate-100 dark:bg-slate-950/40 rounded-2xl border border-slate-200 dark:border-slate-800/80">
                                 <?php foreach ($api_episodes as $epItem): 
-                                    $epSlug  = $epItem['episodeId'] ?? '';
+                                    $epSlug  = $epItem['episodeId'] ?? $epItem['slug'] ?? '';
+                                    if ($epSlug === '') continue;
                                     $epLabel = $epItem['title'] ?? 'Episode';
-                                    // Persingkat label jika terlalu panjang (misal "Episode 10")
                                     if (preg_match('/Episode\s+\d+/i', $epLabel, $matches)) {
                                         $epShort = $matches[0];
                                     } else {
                                         $epShort = $epLabel;
                                     }
                                 ?>
-                                    <a href="?slug=<?= urlencode($slug); ?>&action=play&ep_slug=<?= urlencode($epSlug); ?>"
+                                    <a href="watch.php?ep_slug=<?= urlencode($epSlug); ?>"
                                        title="<?= htmlspecialchars($epLabel); ?>"
-                                       class="py-2.5 px-2 bg-slate-900 hover:bg-primaryNeon hover:text-white border border-slate-700/80 hover:border-primaryNeon rounded-xl text-xs font-bold text-slate-300 transition-all flex items-center justify-center text-center">
+                                       class="py-2.5 px-2 bg-white dark:bg-slate-900 hover:bg-primaryNeon hover:text-white border border-slate-200 dark:border-slate-700/80 hover:border-primaryNeon rounded-xl text-xs font-bold text-slate-800 dark:text-slate-300 transition-all flex items-center justify-center text-center shadow-sm">
                                         <?= htmlspecialchars($epShort); ?>
                                     </a>
                                 <?php endforeach; ?>
                             </div>
                         <?php else: ?>
-                            <p class="text-xs text-slate-400 p-4 bg-slate-950/40 rounded-2xl border border-slate-800/80">Belum ada episode tersedia untuk anime ini.</p>
+                            <p class="text-xs text-slate-500 dark:text-slate-400 p-4 bg-slate-100 dark:bg-slate-950/40 rounded-2xl border border-slate-200 dark:border-slate-800/80">Belum ada episode tersedia untuk anime ini.</p>
                         <?php endif; ?>
 
                     <?php else: ?>
                         <!-- Daftar Episode dari Database Lokal -->
-                        <div class="grid grid-cols-4 sm:grid-cols-6 gap-2.5 max-h-48 overflow-y-auto p-1.5 bg-slate-950/40 rounded-2xl border border-slate-800/80">
-                            <?php for ($i = 1; $i <= $max_episode; $i++): ?>
-                                <?php if (in_array($i, $uploaded_episodes)): ?>
-                                    <a href="?id=<?= intval($anime['id']); ?>&action=play&ep=<?= $i; ?>" class="py-2.5 px-2 bg-slate-900 hover:bg-primaryNeon hover:text-white border border-slate-700/80 hover:border-primaryNeon rounded-xl text-xs font-bold text-slate-300 transition-all flex flex-col items-center justify-center gap-1 group">
-                                        <span class="text-[10px] text-slate-500 group-hover:text-white/80">Ep</span>
-                                        <span><?= $i; ?></span>
-                                    </a>
-                                <?php else: ?>
-                                    <div class="py-2.5 px-2 bg-slate-950 border border-slate-900 rounded-xl text-xs font-bold text-slate-600 flex flex-col items-center justify-center gap-1 cursor-not-allowed opacity-30 select-none" title="Episode belum di-upload">
-                                        <span class="text-[10px] text-slate-700">Ep</span>
-                                        <span><?= $i; ?></span>
-                                    </div>
-                                <?php endif; ?>
-                            <?php endfor; ?>
-                        </div>
+                        <?php if ($max_episode > 0): ?>
+                            <div class="grid grid-cols-4 sm:grid-cols-6 gap-2.5 max-h-48 overflow-y-auto p-2 bg-slate-100 dark:bg-slate-950/40 rounded-2xl border border-slate-200 dark:border-slate-800/80">
+                                <?php for ($i = 1; $i <= $max_episode; $i++): ?>
+                                    <?php if (in_array($i, $uploaded_episodes)): ?>
+                                        <a href="watch.php?id=<?= intval($anime['id']); ?>&ep=<?= $i; ?>" class="py-2.5 px-2 bg-white dark:bg-slate-900 hover:bg-primaryNeon hover:text-white border border-slate-200 dark:border-slate-700/80 hover:border-primaryNeon rounded-xl text-xs font-bold text-slate-800 dark:text-slate-300 transition-all flex flex-col items-center justify-center gap-1 group">
+                                            <span class="text-[10px] text-slate-400 group-hover:text-white/80">Ep</span>
+                                            <span><?= $i; ?></span>
+                                        </a>
+                                    <?php else: ?>
+                                        <div class="py-2.5 px-2 bg-slate-200/50 dark:bg-slate-950 border border-slate-200 dark:border-slate-900 rounded-xl text-xs font-bold text-slate-400 dark:text-slate-600 flex flex-col items-center justify-center gap-1 cursor-not-allowed opacity-50 select-none" title="Episode belum di-upload">
+                                            <span class="text-[10px]">Ep</span>
+                                            <span><?= $i; ?></span>
+                                        </div>
+                                    <?php endif; ?>
+                                <?php endfor; ?>
+                            </div>
+                        <?php else: ?>
+                            <p class="text-xs text-slate-500 dark:text-slate-400 p-4 bg-slate-100 dark:bg-slate-950/40 rounded-2xl border border-slate-200 dark:border-slate-800/80">Belum ada episode tersedia untuk anime ini.</p>
+                        <?php endif; ?>
                     <?php endif; ?>
                 </div>
             </div>
         </div>
     </main>
 
-    <!-- Modal Rating -->
-    <div id="ratingModal" class="fixed inset-0 bg-darkBg/80 backdrop-blur-sm z-50 hidden flex items-center justify-center p-4">
-        <div class="bg-cardBg border border-slate-700 rounded-2xl p-6 w-full max-w-sm shadow-2xl text-center">
-            <h3 class="text-lg font-bold text-white mb-2">Beri Rating Anime</h3>
-            <p class="text-xs text-slate-400 mb-4">Seberapa bagus anime <?= htmlspecialchars($anime['title']); ?>?</p>
-            
-            <div class="flex justify-center gap-2 mb-6 text-2xl text-amber-400 cursor-pointer">
-                <?php for ($s = 1; $s <= 5; $s++): ?>
-                    <i class="fa-regular fa-star hover:text-amber-300" onclick="alert('Terima kasih atas rating Anda!')"></i>
-                <?php endfor; ?>
-            </div>
-
-            <button onclick="closeRatingModal()" class="w-full py-2.5 bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-bold transition-all">Tutup</button>
-        </div>
-    </div>
-
     <script>
-        function openRatingModal() {
-            document.getElementById('ratingModal').classList.remove('hidden');
-        }
-        function closeRatingModal() {
-            document.getElementById('ratingModal').classList.add('hidden');
-        }
+        // Toggle Dark / Light Mode
+        const themeToggleBtn = document.getElementById('themeToggleBtn');
+        const themeIcon = document.getElementById('themeIcon');
+        const htmlEl = document.documentElement;
 
-        function toggleFavorite(animeId) {
-            const btnText = document.getElementById('favText');
-            const favIcon = document.getElementById('favIcon');
-            
-            if (btnText.innerText.includes('Tambah')) {
-                btnText.innerText = 'Tersimpan di Favorit';
-                favIcon.className = 'fa-solid fa-heart text-accentNeon';
-                alert('Berhasil ditambahkan ke daftar favorit!');
-            } else {
-                btnText.innerText = 'Tambah ke Favorit';
-                favIcon.className = 'fa-regular fa-heart text-accentNeon';
-                alert('Dihapus dari daftar favorit.');
-            }
+        function updateThemeIcon() {
+            const isDark = htmlEl.classList.contains('dark');
+            themeIcon.classList.toggle('fa-sun', isDark);
+            themeIcon.classList.toggle('fa-moon', !isDark);
         }
+        updateThemeIcon();
+
+        themeToggleBtn?.addEventListener('click', () => {
+            htmlEl.classList.toggle('dark');
+            localStorage.setItem('theme', htmlEl.classList.contains('dark') ? 'dark' : 'light');
+            updateThemeIcon();
+        });
+
+        // Simpan Favorit ke Database via AJAX
+        document.getElementById('favBtn')?.addEventListener('click', function () {
+            const btn  = this;
+            const icon = document.getElementById('favIcon');
+            const text = document.getElementById('favText');
+
+            const formData = new FormData();
+            formData.append('anime_id', btn.dataset.id);
+            formData.append('title', btn.dataset.title);
+            formData.append('image_url', btn.dataset.image);
+            formData.append('score', btn.dataset.score);
+
+            fetch('toggle_favorite.php', {
+                method: 'POST',
+                body: formData
+            })
+            .then(res => res.json())
+            .then(data => {
+                if (data.status === 'unauthorized') {
+                    alert(data.message);
+                    window.location.href = 'login.php';
+                    return;
+                }
+                if (data.status === 'added') {
+                    btn.className = 'w-full py-3 border font-bold text-xs rounded-xl shadow transition-all flex items-center justify-center gap-2 cursor-pointer bg-accentNeon/15 border-accentNeon text-accentNeon';
+                    icon.className = 'fa-solid fa-heart text-accentNeon';
+                    text.textContent = 'Tersimpan di Favorit';
+                } else if (data.status === 'removed') {
+                    btn.className = 'w-full py-3 border font-bold text-xs rounded-xl shadow transition-all flex items-center justify-center gap-2 cursor-pointer bg-slate-100 dark:bg-slate-900 hover:bg-slate-200 dark:hover:bg-slate-800 border-slate-300 dark:border-slate-700 hover:border-accentNeon text-slate-800 dark:text-slate-200 hover:text-accentNeon';
+                    icon.className = 'fa-regular fa-heart text-accentNeon';
+                    text.textContent = 'Tambah ke Favorit';
+                }
+            })
+            .catch(() => {});
+        });
     </script>
 
     <?php if (file_exists('footer.php')) include 'footer.php'; ?>

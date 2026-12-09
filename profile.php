@@ -46,7 +46,7 @@ $allRanks     = getRankList();
 $allBorders   = getAllAvatarBorders();
 
 // Handle Semua Aksi POST
-if ($_SERVER['REQUEST_METHOD'] == 'POST') {
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $unlockedIds = getUserUnlockedBorderIds($conn, $userData);
 
     // 1. User / Admin Memakai Border Pilihan Sendiri
@@ -93,8 +93,8 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
     // 4. Khusus Admin: Berikan Border Berbayar / Eksklusif ke Member
     if (isset($_POST['admin_grant_border']) && $isAdmin) {
-        $targetUser   = mysqli_real_escape_string($conn, trim($_POST['target_username'] ?? ''));
-        $grantBorder  = $_POST['grant_border_id'] ?? '';
+        $targetUser  = mysqli_real_escape_string($conn, trim($_POST['target_username'] ?? ''));
+        $grantBorder = $_POST['grant_border_id'] ?? '';
         if (!empty($targetUser) && isset($allBorders[$grantBorder])) {
             $uRes = mysqli_query($conn, "SELECT id, username FROM users WHERE username = '$targetUser' LIMIT 1");
             if ($uRes && $uRow = mysqli_fetch_assoc($uRes)) {
@@ -110,16 +110,25 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
 
     // 5. Simpan Pengaturan Profil (Username & Upload Avatar ke assets/img/avatar/)
     if (isset($_POST['save_profile'])) {
-        $username_baru = mysqli_real_escape_string($conn, trim($_POST['username'] ?? ''));
+        $rawUsername   = trim($_POST['username'] ?? '');
+        $username_baru = mysqli_real_escape_string($conn, $rawUsername);
 
-        if (!empty($_FILES['avatar']['name'])) {
+        // Cek apakah username baru sudah dipakai user lain
+        if ($rawUsername !== '' && $rawUsername !== ($userData['username'] ?? '')) {
+            $cekUser = mysqli_query($conn, "SELECT id FROM users WHERE username = '$username_baru' AND id != '$current_id' LIMIT 1");
+            if ($cekUser && mysqli_num_rows($cekUser) > 0) {
+                $error_msg = "Username <strong>" . htmlspecialchars($rawUsername) . "</strong> sudah digunakan akun lain.";
+            }
+        }
+
+        if (empty($error_msg) && !empty($_FILES['avatar']['name'])) {
             if ($_FILES['avatar']['error'] === UPLOAD_ERR_OK) {
                 $target_dir = "assets/img/avatar/";
                 if (!is_dir($target_dir)) {
-                    mkdir($target_dir, 0777, true);
+                    mkdir($target_dir, 0755, true);
                 }
 
-                $file_extension = strtolower(pathinfo($_FILES["avatar"]["name"], PATHINFO_EXTENSION));
+                $file_extension     = strtolower(pathinfo($_FILES["avatar"]["name"], PATHINFO_EXTENSION));
                 $allowed_extensions = ['jpg', 'jpeg', 'png', 'gif', 'webp'];
 
                 if (in_array($file_extension, $allowed_extensions)) {
@@ -156,9 +165,9 @@ if ($_SERVER['REQUEST_METHOD'] == 'POST') {
             }
         }
 
-        if (!empty($username_baru)) {
+        if (empty($error_msg) && !empty($username_baru)) {
             mysqli_query($conn, "UPDATE users SET username = '$username_baru' WHERE id = '$current_id'");
-            $_SESSION['username'] = $username_baru;
+            $_SESSION['username'] = $rawUsername;
         }
 
         if (empty($error_msg)) {
@@ -221,12 +230,11 @@ $activeBorder = getActiveBorderData($conn, $userData);
     <!-- Header -->
     <header class="sticky top-0 z-50 bg-white/85 dark:bg-darkBg/85 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between">
-            <a href="index.php" class="flex items-center gap-3">
-                <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-primaryNeon to-accentNeon flex items-center justify-center shadow-lg shadow-primaryNeon/30">
-                    <i class="fa-solid fa-play text-white text-lg"></i>
-                </div>
-                <span class="text-2xl font-extrabold tracking-wider bg-gradient-to-r from-slate-900 via-slate-700 to-primaryNeon dark:from-white dark:via-slate-200 dark:to-primaryNeon bg-clip-text text-transparent">Picter<span class="text-accentNeon">Anime</span></span>
+            <!-- Brand Logo -->
+            <a href="index.php" class="flex items-center gap-3 flex-shrink-0">
+                <img src="assets/img/PicterAnimeLogo.png" alt="PicterAnime Logo" class="h-20 sm:h--24 w-37 object-contain">
             </a>
+
             <div class="flex items-center gap-3">
                 <button id="themeToggleBtn" type="button" class="w-10 h-10 rounded-full bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-amber-400 hover:border-primaryNeon transition-all" title="Ganti Mode Gelap / Terang">
                     <i id="themeIcon" class="fa-solid fa-sun"></i>
@@ -572,6 +580,8 @@ $activeBorder = getActiveBorderData($conn, $userData);
         </div>
     </div>
 
+    <?php if (file_exists('footer.php')) include 'footer.php'; ?>
+
     <script>
         // Filter Tab Kategori Border
         function filterBorders(cat, btn) {
@@ -592,17 +602,21 @@ $activeBorder = getActiveBorderData($conn, $userData);
         }
 
         // Modal Pembayaran Border
+        const payModal = document.getElementById('payModal');
         function openPayModal(name, price) {
             document.getElementById('modalBorderName').textContent = name;
             document.getElementById('modalBorderPrice').textContent = price;
-            const modal = document.getElementById('payModal');
-            modal.classList.remove('hidden');
-            modal.classList.add('flex');
+            payModal.classList.remove('hidden');
+            payModal.classList.add('flex');
         }
         function closePayModal() {
-            const modal = document.getElementById('payModal');
-            modal.classList.add('hidden');
-            modal.classList.remove('flex');
+            payModal.classList.add('hidden');
+            payModal.classList.remove('flex');
+        }
+        if (payModal) {
+            payModal.addEventListener('click', (e) => {
+                if (e.target === payModal) closePayModal();
+            });
         }
 
         // Toggle Dark / Light Mode

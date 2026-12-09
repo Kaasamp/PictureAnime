@@ -9,7 +9,116 @@ if (!isset($conn) || !$conn) {
     }
 }
 
+// Auto-create tabel komentar episode jika belum ada
+@$conn->query("
+    CREATE TABLE IF NOT EXISTS episode_comments (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        episode_key VARCHAR(255) NOT NULL,
+        user_id INT NOT NULL,
+        username VARCHAR(100) NOT NULL,
+        comment TEXT NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_episode_key (episode_key)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+");
+
 $baseApi = "https://www.sankavollerei.web.id";
+
+// Helper deteksi kolom di tabel `users` secara aman
+function detectUserColumns($conn) {
+    $res = @$conn->query("SHOW COLUMNS FROM `users`");
+    $cols = [];
+    if ($res) {
+        while ($row = $res->fetch_assoc()) {
+            if (!empty($row['Field'])) {
+                $cols[strtolower((string)$row['Field'])] = (string)$row['Field'];
+            }
+        }
+    }
+
+    $avatarCol = null;
+    foreach (['avatar', 'photo', 'foto', 'profile_pic', 'profile_picture', 'profile_photo', 'pp', 'image'] as $c) {
+        if (isset($cols[$c])) {
+            $avatarCol = $cols[$c];
+            break;
+        }
+    }
+
+    $rankCol = null;
+    foreach (['rank', 'user_rank', 'tier', 'badge', 'role_rank'] as $r) {
+        if (isset($cols[$r])) {
+            $rankCol = $cols[$r];
+            break;
+        }
+    }
+
+    $xpCol = null;
+    foreach (['xp', 'exp', 'watch_xp', 'total_xp'] as $x) {
+        if (isset($cols[$x])) {
+            $xpCol = $cols[$x];
+            break;
+        }
+    }
+
+    return ['avatar' => $avatarCol, 'rank' => $rankCol, 'xp' => $xpCol];
+}
+
+// Helper tentukan rank dari kolom rank/XP jika tersedia
+function resolveProfileRank($rowLocal) {
+    if (!empty($rowLocal['user_rank'])) {
+        return trim((string)$rowLocal['user_rank']);
+    }
+    if (isset($rowLocal['user_xp']) && is_numeric($rowLocal['user_xp'])) {
+        $xp = (int)$rowLocal['user_xp'];
+        if ($xp >= 50000) return 'SSS+';
+        if ($xp >= 25000) return 'SSS';
+        if ($xp >= 10000) return 'SS';
+        if ($xp >= 5000)  return 'S';
+        if ($xp >= 2000)  return 'A';
+    }
+    return '';
+}
+
+// Helper class border/bingkai profil sesuai rank
+function getProfileAvatarBorderClass($rankStr) {
+    $r = strtoupper(trim((string)$rankStr));
+    if (strpos($r, 'SSS+') !== false) {
+        return 'border-2 border-amber-300 ring-2 ring-pink-500/80 shadow-lg shadow-pink-500/35';
+    }
+    if (strpos($r, 'SSS') !== false) {
+        return 'border-2 border-amber-400 ring-2 ring-amber-500/60 shadow-md shadow-amber-500/25';
+    }
+    if (strpos($r, 'SS') !== false) {
+        return 'border-2 border-fuchsia-400 ring-2 ring-purple-500/60 shadow-md shadow-purple-500/25';
+    }
+    if (strpos($r, 'S') !== false) {
+        return 'border-2 border-purple-400 ring-2 ring-indigo-500/50';
+    }
+    if ($r === 'A') {
+        return 'border-2 border-cyan-400 ring-1 ring-cyan-400/50';
+    }
+    return 'border-2 border-primaryNeon/70 ring-1 ring-white/15';
+}
+
+// Helper normalisasi path/URL foto profil agar tampil di browser
+function resolveAvatarSrc($rawVal) {
+    $raw = trim((string)$rawVal);
+    if ($raw === '') return '';
+    if (filter_var($raw, FILTER_VALIDATE_URL)) {
+        return $raw;
+    }
+    $clean = ltrim($raw, '/');
+    if (file_exists(__DIR__ . '/' . $clean)) {
+        return $clean;
+    }
+    $baseName = basename($clean);
+    foreach (['uploads/', 'uploads/avatars/', 'assets/img/', 'assets/img/avatars/'] as $dir) {
+        if (file_exists(__DIR__ . '/' . $dir . $baseName)) {
+            return $dir . $baseName;
+        }
+    }
+    return $clean;
+}
 
 // Helper panggil API dengan header menyerupai browser agar tidak diblokir
 function fetchWatchApi($url) {
@@ -53,12 +162,98 @@ function resolveServerStreamUrl($baseApi, $serverId) {
         ?? '';
 }
 
+// Helper normalisasi format server/mirrors agar seragam di tampilan
+function normalizeStreamQualities($data) {
+    if (!empty($data['server']['qualities']) && is_array($data['server']['qualities'])) {
+        return $data['server']['qualities'];
+    }
+
+    $mirrors = $data['mirrors'] ?? $data['sources'] ?? [];
+    if (!is_array($mirrors) || empty($mirrors)) {
+        return [];
+    }
+
+    $serverList = [];
+    foreach ($mirrors as $m) {
+        if (!is_array($m)) continue;
+        $directUrl = $m['url'] ?? $m['embedUrl'] ?? $m['streamUrl'] ?? $m['link'] ?? '';
+        $sId       = $m['serverId'] ?? $m['id'] ?? '';
+        $label     = $m['title'] ?? $m['name'] ?? $m['server'] ?? 'Mirror';
+
+        if ($sId !== '' || $directUrl !== '') {
+            $serverList[] = [
+                'title'      => $label,
+                'serverId'   => $sId,
+                'directUrl'  => $directUrl
+            ];
+        }
+    }
+
+    if (empty($serverList)) {
+        return [];
+    }
+
+    return [[
+        'title'      => 'Mirror',
+        'serverList' => $serverList
+    ]];
+}
+
+// Helper normalisasi format link download terkelompok
+function normalizeDownloadGroups($data) {
+    if (!empty($data['downloadUrl']['qualities']) && is_array($data['downloadUrl']['qualities'])) {
+        return $data['downloadUrl']['qualities'];
+    }
+
+    $rawDownloads = $data['downloads'] ?? $data['download'] ?? [];
+    if (!is_array($rawDownloads) || empty($rawDownloads)) {
+        return [];
+    }
+
+    $groups = [];
+    foreach ($rawDownloads as $key => $val) {
+        if (!is_array($val)) continue;
+
+        if (isset($val['urls']) && is_array($val['urls'])) {
+            $groups[] = [
+                'title' => $val['title'] ?? (is_string($key) ? $key : 'Resolusi'),
+                'urls'  => $val['urls']
+            ];
+            continue;
+        }
+
+        $urls = [];
+        foreach ($val as $item) {
+            if (is_array($item) && !empty($item['url'])) {
+                $urls[] = [
+                    'title' => $item['title'] ?? $item['host'] ?? $item['server'] ?? 'Download',
+                    'url'   => $item['url']
+                ];
+            }
+        }
+        if (!empty($urls)) {
+            $groups[] = [
+                'title' => is_string($key) ? $key : 'Download',
+                'urls'  => $urls
+            ];
+        }
+    }
+
+    return $groups;
+}
+
 // ==================== ENDPOINT AJAX GANTI SERVER (TANPA RELOAD) ====================
 if (isset($_GET['ajax_server']) && $_GET['ajax_server'] === '1') {
     header('Content-Type: application/json');
     $reqServerId = trim($_GET['server'] ?? '');
-    $streamUrl   = resolveServerStreamUrl($baseApi, $reqServerId);
+    $directUrl   = trim($_GET['url'] ?? '');
 
+    if ($directUrl !== '' && filter_var($directUrl, FILTER_VALIDATE_URL)) {
+        echo json_encode(['status' => 'ok', 'url' => $directUrl]);
+        exit;
+    }
+
+    $streamUrl = resolveServerStreamUrl($baseApi, $reqServerId);
     if ($streamUrl !== '') {
         echo json_encode(['status' => 'ok', 'url' => $streamUrl]);
     } else {
@@ -68,65 +263,138 @@ if (isset($_GET['ajax_server']) && $_GET['ajax_server'] === '1') {
 }
 
 // ==================== 1. DETEKSI MODE, USER & PARAMETER ====================
-$epSlug   = trim($_GET['ep_slug'] ?? '');
-$serverId = trim($_GET['server'] ?? '');
-$id       = isset($_GET['id']) ? intval($_GET['id']) : 0;
-$ep       = isset($_GET['ep']) ? intval($_GET['ep']) : 1;
-$isApi    = ($epSlug !== '');
+$epSlug    = trim($_GET['ep_slug'] ?? $_GET['episode_slug'] ?? '');
+$animeSlug = trim($_GET['slug'] ?? '');
+$serverId  = trim($_GET['server'] ?? '');
+$id        = isset($_GET['id']) ? intval($_GET['id']) : 0;
+$ep        = isset($_GET['ep']) ? max(1, intval($_GET['ep'])) : 1;
 
-// Resolusi User ID yang akurat (mencegah user_id = 0)
+if ($epSlug === '' && $animeSlug !== '') {
+    $resAutoDetail = fetchWatchApi("{$baseApi}/anime/anime/" . urlencode($animeSlug));
+    $autoEpList    = array_reverse($resAutoDetail['data']['episodeList'] ?? []);
+    if (!empty($autoEpList)) {
+        $targetIndex = min(count($autoEpList) - 1, max(0, $ep - 1));
+        $epSlug      = $autoEpList[$targetIndex]['episodeId'] ?? ($autoEpList[0]['episodeId'] ?? '');
+    }
+}
+
+$isApi = ($epSlug !== '');
+
+// Resolusi User ID & Username yang akurat
 $uid      = (int)($_SESSION['user_id'] ?? $_SESSION['id'] ?? 0);
-$sessUser = $_SESSION['username'] ?? $_SESSION['user'] ?? '';
+$sessUser = trim((string)($_SESSION['username'] ?? $_SESSION['user'] ?? ''));
 if ($uid <= 0 && $sessUser !== '') {
     $safeU = mysqli_real_escape_string($conn, $sessUser);
-    $qU    = mysqli_query($conn, "SELECT id FROM users WHERE username = '$safeU' LIMIT 1");
+    $qU    = mysqli_query($conn, "SELECT id, username FROM users WHERE username = '$safeU' LIMIT 1");
     if ($qU && $rowU = mysqli_fetch_assoc($qU)) {
         $uid = (int)$rowU['id'];
+        $sessUser = $rowU['username'];
         $_SESSION['user_id'] = $uid;
+    }
+} elseif ($uid > 0 && $sessUser === '') {
+    $qU = mysqli_query($conn, "SELECT username FROM users WHERE id = $uid LIMIT 1");
+    if ($qU && $rowU = mysqli_fetch_assoc($qU)) {
+        $sessUser = $rowU['username'];
+    }
+}
+
+// Key unik episode untuk menyimpan komentar ke DB
+$episodeCommentKey = $epSlug !== ''
+    ? "api:{$epSlug}"
+    : ($id > 0 ? "db:{$id}:ep{$ep}" : '');
+
+// ==================== PROSES SIMPAN KOMENTAR KE DB ====================
+$commentError = '';
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['submit_comment']) && $episodeCommentKey !== '') {
+    if ($uid <= 0) {
+        $commentError = 'Silakan login terlebih dahulu untuk mengirim komentar.';
+    } else {
+        $commentText = trim((string)($_POST['comment_text'] ?? ''));
+        if ($commentText === '') {
+            $commentError = 'Komentar tidak boleh kosong.';
+        } elseif (mb_strlen($commentText) > 600) {
+            $commentError = 'Komentar maksimal 600 karakter.';
+        } else {
+            $authorName = $sessUser !== '' ? $sessUser : "User #{$uid}";
+            $stmtCmt = @$conn->prepare("INSERT INTO episode_comments (episode_key, user_id, username, comment) VALUES (?, ?, ?, ?)");
+            if ($stmtCmt) {
+                $stmtCmt->bind_param("siss", $episodeCommentKey, $uid, $authorName, $commentText);
+                $stmtCmt->execute();
+                $stmtCmt->close();
+            }
+            $redirect = $_SERVER['REQUEST_URI'];
+            if (strpos($redirect, '#episode-comments') === false) {
+                $redirect .= '#episode-comments';
+            }
+            header("Location: " . $redirect);
+            exit;
+        }
     }
 }
 
 // ==================== 2. TAMBAH +25 EXP OTOMATIS ====================
 $xpAddedInfo = null;
-if ($uid > 0 && ($isApi || $id > 0)) {
+if ($uid > 0 && ($isApi || $id > 0) && $_SERVER['REQUEST_METHOD'] !== 'POST') {
     if ($serverId === '' && function_exists('addWatchExp')) {
         $xpAddedInfo = addWatchExp($conn, $uid, 25);
     }
 }
 
 // Variabel standar tampilan
-$pageTitle      = 'Nonton Anime';
-$animeTitleOnly = 'Anime';
-$animePoster    = '';
-$favTargetId    = '';
-$backUrl        = 'index.php';
-$embedUrl       = '';
-$prevUrl        = '';
-$nextUrl        = '';
-$qualities      = [];
-$downloads      = [];
-$apiEpisodes    = [];
-$dbUploaded     = [];
-$max_episode    = 0;
+$pageTitle       = 'Nonton Anime';
+$animeTitleOnly  = 'Anime';
+$animePoster     = '';
+$favTargetId     = '';
+$backUrl         = 'index.php';
+$embedUrl        = '';
+$prevUrl         = '';
+$nextUrl         = '';
+$qualities       = [];
+$downloads       = [];
+$apiEpisodes     = [];
+$episodeComments = [];
+$dbUploaded      = [];
+$max_episode     = 0;
 
 // ==================== 3. LOGIKA PENGAMBILAN DATA VIDEO ====================
 if ($isApi) {
-    // --- A. MODE API SANKA VOLLEREI ---
-    $resEp   = fetchWatchApi("{$baseApi}/anime/episode/" . urlencode($epSlug));
-    $epData  = $resEp['data'] ?? [];
+    // --- A. MODE API: /anime/episode/:slug + /anime/animekompi/episode/:slug ---
+    $resEp  = fetchWatchApi("{$baseApi}/anime/episode/" . urlencode($epSlug));
+    $epData = $resEp['data'] ?? [];
 
-    $pageTitle   = $epData['title'] ?? $epSlug;
-    $animeSlug   = $epData['animeId'] ?? '';
+    $resKompiEp = fetchWatchApi("{$baseApi}/anime/animekompi/episode/" . rawurlencode($epSlug));
+    $kompiData  = $resKompiEp['data'] ?? $resKompiEp ?? [];
+
+    $mergedEpData = is_array($kompiData) && !empty($kompiData)
+        ? array_merge($epData, $kompiData)
+        : $epData;
+
+    $pageTitle   = $mergedEpData['title'] ?? $epData['title'] ?? $epSlug;
+    $animeSlug   = $epData['animeId'] ?? $mergedEpData['animeId'] ?? $animeSlug;
     $favTargetId = $animeSlug !== '' ? $animeSlug : $epSlug;
-    $embedUrl    = $epData['defaultStreamingUrl'] ?? '';
-    $qualities   = $epData['server']['qualities'] ?? [];
-    $downloads   = $epData['downloadUrl']['qualities'] ?? [];
 
-    if (!empty($epData['prevEpisode']['episodeId'])) {
-        $prevUrl = "watch.php?ep_slug=" . urlencode($epData['prevEpisode']['episodeId']);
+    $embedUrl = $epData['defaultStreamingUrl']
+             ?? $kompiData['defaultStreamingUrl']
+             ?? $kompiData['defaultIframe']
+             ?? $kompiData['iframe']
+             ?? '';
+
+    $qualities = !empty($epData['server']['qualities'])
+        ? $epData['server']['qualities']
+        : normalizeStreamQualities($mergedEpData);
+
+    $downloads = !empty($epData['downloadUrl']['qualities'])
+        ? $epData['downloadUrl']['qualities']
+        : normalizeDownloadGroups($mergedEpData);
+
+    $prevSlug = $epData['prevEpisode']['episodeId'] ?? $mergedEpData['prevEpisode']['episodeId'] ?? '';
+    $nextSlug = $epData['nextEpisode']['episodeId'] ?? $mergedEpData['nextEpisode']['episodeId'] ?? '';
+
+    if ($prevSlug !== '') {
+        $prevUrl = "watch.php?ep_slug=" . urlencode($prevSlug);
     }
-    if (!empty($epData['nextEpisode']['episodeId'])) {
-        $nextUrl = "watch.php?ep_slug=" . urlencode($epData['nextEpisode']['episodeId']);
+    if ($nextSlug !== '') {
+        $nextUrl = "watch.php?ep_slug=" . urlencode($nextSlug);
     }
 
     if ($serverId !== '') {
@@ -136,12 +404,19 @@ if ($isApi) {
         }
     } elseif ($embedUrl === '' && !empty($qualities)) {
         foreach ($qualities as $q) {
-            $firstSrv = $q['serverList'][0]['serverId'] ?? '';
-            if ($firstSrv !== '') {
-                $fallbackUrl = resolveServerStreamUrl($baseApi, $firstSrv);
+            $firstSrv = $q['serverList'][0] ?? [];
+            $firstId  = $firstSrv['serverId'] ?? '';
+            $firstUrl = $firstSrv['directUrl'] ?? '';
+
+            if ($firstUrl !== '' && filter_var($firstUrl, FILTER_VALIDATE_URL)) {
+                $embedUrl = $firstUrl;
+                break;
+            }
+            if ($firstId !== '') {
+                $fallbackUrl = resolveServerStreamUrl($baseApi, $firstId);
                 if ($fallbackUrl !== '') {
                     $embedUrl = $fallbackUrl;
-                    $serverId = $firstSrv;
+                    $serverId = $firstId;
                     break;
                 }
             }
@@ -158,13 +433,23 @@ if ($isApi) {
         $apiEpisodes    = array_reverse($detailData['episodeList'] ?? []);
     }
 
+    // Ambil Komentar Episode dari API (jika ada)
+    $resComments = fetchWatchApi("{$baseApi}/anime/animekompi/episode/" . rawurlencode($epSlug) . "/comments");
+    $apiCmts     = $resComments['data']['comments']
+                ?? $resComments['comments']
+                ?? (is_array($resComments['data'] ?? null) ? $resComments['data'] : []);
+    if (is_array($apiCmts)) {
+        foreach ($apiCmts as $c) {
+            if (is_array($c)) $episodeComments[] = $c;
+        }
+    }
+
     // Ekstrak nomor episode dari judul/slug untuk disimpan ke watch_history
     $epNumStr = '1';
     if (preg_match('/(?:episode|ep)[\s\-_]*(\d+)/i', $pageTitle . ' ' . $epSlug, $mEp)) {
         $epNumStr = $mEp[1];
     }
 
-    // Simpan otomatis ke watch_history (Mode API)
     if ($uid > 0 && $favTargetId !== '' && function_exists('saveWatchHistory')) {
         saveWatchHistory($conn, $uid, [
             'anime_slug' => $favTargetId,
@@ -188,9 +473,14 @@ if ($isApi) {
         $stmt->close();
     }
 
-    $animeTitleOnly = $dbAnime['title'] ?? 'Anime Tidak Ditemukan';
+    if (!$dbAnime) {
+        header("Location: index.php");
+        exit;
+    }
+
+    $animeTitleOnly = $dbAnime['title'];
     $animePoster    = $dbAnime['image_url'] ?? '';
-    $pageTitle      = $dbAnime ? "{$animeTitleOnly} - Episode {$ep}" : 'Anime Tidak Ditemukan';
+    $pageTitle      = "{$animeTitleOnly} - Episode {$ep}";
 
     $epMap = [];
     if ($id > 0 && ($epListStmt = $conn->prepare("SELECT episode_number, embed_url FROM episodes WHERE anime_id = ? ORDER BY episode_number ASC"))) {
@@ -215,7 +505,6 @@ if ($isApi) {
         header("Location: watch.php?id={$id}&ep=1");
         exit;
     } else {
-        // Tanpa link Rick Astley: kosongkan jika memang belum ada URL stream
         $embedUrl = $epMap[1] ?? ($dbAnime['embed_url'] ?? '');
     }
 
@@ -226,8 +515,7 @@ if ($isApi) {
         $nextUrl = "watch.php?id={$id}&ep=" . ($ep + 1);
     }
 
-    // Simpan otomatis ke watch_history (Mode DB)
-    if ($uid > 0 && $id > 0 && $dbAnime && function_exists('saveWatchHistory')) {
+    if ($uid > 0 && $id > 0 && function_exists('saveWatchHistory')) {
         saveWatchHistory($conn, $uid, [
             'anime_id'   => $id,
             'title'      => $animeTitleOnly,
@@ -235,6 +523,44 @@ if ($isApi) {
             'episode'    => (string)$ep,
             'watch_time' => 0,
         ]);
+    }
+}
+
+// Ambil komentar lokal + PP + border rank profil dari tabel `users`
+if ($episodeCommentKey !== '') {
+    $uCols    = detectUserColumns($conn);
+    $selectU  = [];
+    if ($uCols['avatar'] !== null) $selectU[] = "u.`{$uCols['avatar']}` AS user_avatar";
+    if ($uCols['rank'] !== null)   $selectU[] = "u.`{$uCols['rank']}` AS user_rank";
+    if ($uCols['xp'] !== null)     $selectU[] = "u.`{$uCols['xp']}` AS user_xp";
+
+    $extraSql = !empty($selectU) ? ', ' . implode(', ', $selectU) : '';
+    $joinSql  = !empty($selectU) ? 'LEFT JOIN users u ON u.id = ec.user_id' : '';
+
+    $qLocal = @$conn->prepare("
+        SELECT ec.username, ec.comment, ec.created_at{$extraSql}
+        FROM episode_comments ec
+        {$joinSql}
+        WHERE ec.episode_key = ?
+        ORDER BY ec.id DESC
+    ");
+
+    if ($qLocal) {
+        $qLocal->bind_param("s", $episodeCommentKey);
+        $qLocal->execute();
+        $resLocal = $qLocal->get_result();
+        while ($rowLocal = $resLocal->fetch_assoc()) {
+            $ppSrc      = isset($rowLocal['user_avatar']) ? resolveAvatarSrc($rowLocal['user_avatar']) : '';
+            $rankLabel  = resolveProfileRank($rowLocal);
+            array_unshift($episodeComments, [
+                'author'    => $rowLocal['username'],
+                'avatar'    => $ppSrc,
+                'rank'      => $rankLabel,
+                'message'   => $rowLocal['comment'],
+                'createdAt' => $rowLocal['created_at']
+            ]);
+        }
+        $qLocal->close();
     }
 }
 
@@ -360,7 +686,7 @@ if ($uid > 0 && $favTargetId !== '') {
                     <i class="fa-solid fa-video-slash text-3xl text-slate-500"></i>
                     <p class="font-bold text-slate-200">Stream video tidak tersedia.</p>
                     <p class="text-xs text-slate-400">
-                        <?= $isApi ? 'Silakan pilih server cadangan di bawah.' : 'Episode ini belum memiliki link video atau anime tidak ditemukan.'; ?>
+                        <?= $isApi ? 'Silakan pilih server cadangan di bawah.' : 'Episode ini belum memiliki link video.'; ?>
                     </p>
                 </div>
             <?php endif; ?>
@@ -368,7 +694,7 @@ if ($uid > 0 && $favTargetId !== '') {
 
         <!-- Pilihan Server & Resolusi -->
         <?php if ($isApi && !empty($qualities)): ?>
-        <div class="bg-white/60 dark:bg-cardBg/45 backdrop-blur-xl border border-slate-900/10 dark:border-white/10 rounded-3xl p-6 shadow-xl">
+        <div class="bg-white/60 dark:bg-cardBg/45 backdrop-blur-xl border border-slate-300/80 dark:border-white/20 rounded-3xl p-6 shadow-xl">
             <div class="flex items-center justify-between mb-4">
                 <h3 class="text-sm font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
                     <i class="fa-solid fa-server text-primaryNeon"></i> Pilih Server / Resolusi Streaming
@@ -382,12 +708,14 @@ if ($uid > 0 && $favTargetId !== '') {
                             <?= htmlspecialchars($q['title'] ?? 'Server'); ?>
                         </span>
                         <?php foreach ($q['serverList'] ?? [] as $srv): 
-                            $sId      = $srv['serverId'] ?? '';
-                            $isActive = ($serverId === $sId);
+                            $sId       = $srv['serverId'] ?? '';
+                            $directUrl = $srv['directUrl'] ?? '';
+                            $isActive  = ($serverId !== '' && $serverId === $sId);
                         ?>
                             <button type="button"
                                data-server-id="<?= htmlspecialchars($sId); ?>"
-                               class="server-btn px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer <?= $isActive ? 'bg-emerald-500 text-white border-emerald-400 shadow-md shadow-emerald-500/30' : 'bg-white/50 dark:bg-white/5 text-slate-800 dark:text-slate-200 border-slate-900/10 dark:border-white/10 hover:border-primaryNeon'; ?>">
+                               data-direct-url="<?= htmlspecialchars($directUrl); ?>"
+                               class="server-btn px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer <?= $isActive ? 'bg-emerald-500 text-white border-emerald-400 shadow-md shadow-emerald-500/30' : 'bg-white/50 dark:bg-white/5 text-slate-800 dark:text-slate-200 border-slate-300/80 dark:border-white/15 hover:border-primaryNeon'; ?>">
                                 <?= htmlspecialchars($srv['title'] ?? 'Mirror'); ?>
                             </button>
                         <?php endforeach; ?>
@@ -398,8 +726,8 @@ if ($uid > 0 && $favTargetId !== '') {
         <?php endif; ?>
 
         <!-- Info & Navigasi Episode -->
-        <div class="bg-white/60 dark:bg-cardBg/45 backdrop-blur-xl border border-slate-900/10 dark:border-white/10 rounded-3xl p-6 sm:p-8 shadow-xl">
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 pb-6 border-b border-slate-900/10 dark:border-white/10">
+        <div class="bg-white/60 dark:bg-cardBg/45 backdrop-blur-xl border border-slate-300/80 dark:border-white/20 rounded-3xl p-6 sm:p-8 shadow-xl">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 pb-6 border-b border-slate-300/70 dark:border-white/15">
                 <div>
                     <span class="px-3 py-1 bg-primaryNeon/25 text-primaryNeon border border-primaryNeon/30 rounded-full text-xs font-bold">Sub Indo</span>
                     <h1 class="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white mt-2"><?= htmlspecialchars($pageTitle); ?></h1>
@@ -411,14 +739,14 @@ if ($uid > 0 && $favTargetId !== '') {
                             data-title="<?= htmlspecialchars($animeTitleOnly); ?>"
                             data-image="<?= htmlspecialchars($animePoster); ?>"
                             data-score="8.5"
-                            class="px-4 py-2 rounded-xl text-xs font-bold border transition-all flex items-center gap-1.5 cursor-pointer <?= $isFavorited ? 'bg-accentNeon/20 border-accentNeon text-accentNeon' : 'bg-white/50 dark:bg-white/10 border-slate-900/10 dark:border-white/15 text-slate-800 dark:text-slate-100 hover:border-accentNeon hover:text-accentNeon'; ?>">
+                            class="px-4 py-2 rounded-xl text-xs font-bold border transition-all flex items-center gap-1.5 cursor-pointer <?= $isFavorited ? 'bg-accentNeon/20 border-accentNeon text-accentNeon' : 'bg-white/50 dark:bg-white/10 border-slate-300/80 dark:border-white/15 text-slate-800 dark:text-slate-100 hover:border-accentNeon hover:text-accentNeon'; ?>">
                             <i id="favIcon" class="<?= $isFavorited ? 'fa-solid' : 'fa-regular'; ?> fa-heart"></i>
                             <span id="favText"><?= $isFavorited ? 'Difavoritkan' : 'Favorit'; ?></span>
                         </button>
                     <?php endif; ?>
 
                     <?php if ($prevUrl !== ''): ?>
-                        <a href="<?= htmlspecialchars($prevUrl); ?>" class="px-4 py-2 bg-white/50 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/20 text-slate-800 dark:text-slate-100 border border-slate-900/10 dark:border-white/10 rounded-xl text-xs font-bold transition-colors">
+                        <a href="<?= htmlspecialchars($prevUrl); ?>" class="px-4 py-2 bg-white/50 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/20 text-slate-800 dark:text-slate-100 border border-slate-300/80 dark:border-white/15 rounded-xl text-xs font-bold transition-colors">
                             <i class="fa-solid fa-chevron-left mr-1"></i> Prev Ep
                         </a>
                     <?php endif; ?>
@@ -447,7 +775,7 @@ if ($uid > 0 && $favTargetId !== '') {
                         ?>
                             <a href="watch.php?ep_slug=<?= urlencode($itemSlug); ?>"
                                title="<?= htmlspecialchars($itemTitle); ?>"
-                               class="py-2.5 px-2 text-center rounded-xl text-xs font-bold border transition-all truncate <?= $isCurrent ? 'bg-primaryNeon text-white border-primaryNeon shadow-md shadow-primaryNeon/40' : 'bg-white/50 dark:bg-white/5 text-slate-800 dark:text-slate-200 border-slate-900/10 dark:border-white/10 hover:border-primaryNeon/60'; ?>">
+                               class="py-2.5 px-2 text-center rounded-xl text-xs font-bold border transition-all truncate <?= $isCurrent ? 'bg-primaryNeon text-white border-primaryNeon shadow-md shadow-primaryNeon/40' : 'bg-white/50 dark:bg-white/5 text-slate-800 dark:text-slate-200 border-slate-300/80 dark:border-white/15 hover:border-primaryNeon/60'; ?>">
                                 <?= htmlspecialchars($shortLabel); ?>
                             </a>
                         <?php endforeach; ?>
@@ -461,7 +789,7 @@ if ($uid > 0 && $favTargetId !== '') {
                         $is_active   = ($i === $ep);
                     ?>
                         <?php if ($is_uploaded): ?>
-                            <a href="watch.php?id=<?= $id; ?>&ep=<?= $i; ?>" class="py-2.5 text-center rounded-xl text-xs font-bold border transition-all <?= $is_active ? 'bg-primaryNeon text-white border-primaryNeon shadow-md shadow-primaryNeon/40' : 'bg-white/50 dark:bg-white/5 text-slate-800 dark:text-slate-200 border-slate-900/10 dark:border-white/10 hover:border-primaryNeon/60'; ?>">
+                            <a href="watch.php?id=<?= $id; ?>&ep=<?= $i; ?>" class="py-2.5 text-center rounded-xl text-xs font-bold border transition-all <?= $is_active ? 'bg-primaryNeon text-white border-primaryNeon shadow-md shadow-primaryNeon/40' : 'bg-white/50 dark:bg-white/5 text-slate-800 dark:text-slate-200 border-slate-300/80 dark:border-white/15 hover:border-primaryNeon/60'; ?>">
                                 <?= $i; ?>
                             </a>
                         <?php else: ?>
@@ -476,7 +804,7 @@ if ($uid > 0 && $favTargetId !== '') {
 
         <!-- Link Download -->
         <?php if ($isApi && !empty($downloads)): ?>
-        <div class="bg-white/60 dark:bg-cardBg/45 backdrop-blur-xl border border-slate-900/10 dark:border-white/10 rounded-3xl p-6 shadow-xl">
+        <div class="bg-white/60 dark:bg-cardBg/45 backdrop-blur-xl border border-slate-300/80 dark:border-white/20 rounded-3xl p-6 shadow-xl">
             <h3 class="text-sm font-bold text-slate-800 dark:text-slate-100 mb-4 flex items-center gap-2">
                 <i class="fa-solid fa-download text-accentNeon"></i> Link Download Episode
             </h3>
@@ -488,7 +816,7 @@ if ($uid > 0 && $favTargetId !== '') {
                         </span>
                         <?php foreach ($dl['urls'] ?? [] as $u): ?>
                             <a href="<?= htmlspecialchars($u['url'] ?? '#'); ?>" target="_blank" rel="noopener"
-                               class="px-3 py-1.5 rounded-xl bg-white/50 dark:bg-white/5 hover:border-accentNeon border border-slate-900/10 dark:border-white/10 text-xs font-semibold transition-colors">
+                               class="px-3 py-1.5 rounded-xl bg-white/50 dark:bg-white/5 hover:border-accentNeon border border-slate-300/80 dark:border-white/15 text-xs font-semibold transition-colors">
                                 <?= htmlspecialchars($u['title'] ?? 'Download'); ?>
                             </a>
                         <?php endforeach; ?>
@@ -497,6 +825,132 @@ if ($uid > 0 && $favTargetId !== '') {
             </div>
         </div>
         <?php endif; ?>
+
+        <!-- ==================== DISKUSI / KOMENTAR EPISODE ==================== -->
+        <section id="episode-comments" class="bg-white/60 dark:bg-cardBg/45 backdrop-blur-xl border border-slate-300/80 dark:border-white/20 rounded-3xl p-6 shadow-xl">
+            <div class="flex items-center justify-between gap-3 mb-5 pb-3.5 border-b border-slate-300/70 dark:border-white/15">
+                <h3 class="text-sm sm:text-base font-extrabold text-slate-800 dark:text-slate-100 flex items-center gap-2.5">
+                    <span class="w-8 h-8 rounded-xl bg-primaryNeon/20 text-primaryNeon flex items-center justify-center text-xs">
+                        <i class="fa-solid fa-comments"></i>
+                    </span>
+                    Diskusi Penonton (<?= count($episodeComments); ?>)
+                </h3>
+                <span class="text-[10px] font-bold px-2.5 py-1 rounded-full bg-slate-900/10 dark:bg-white/10 text-slate-600 dark:text-slate-300">
+                    Komentar Episode
+                </span>
+            </div>
+
+            <!-- Form Kirim Komentar -->
+            <?php if ($uid > 0): ?>
+                <form method="POST" action="#episode-comments" class="mb-6 space-y-2.5">
+                    <?php if ($commentError !== ''): ?>
+                        <p class="text-xs font-bold text-rose-400"><?= htmlspecialchars($commentError); ?></p>
+                    <?php endif; ?>
+                    <textarea name="comment_text" rows="2" maxlength="600" required
+                              placeholder="Tulis komentar kamu tentang episode ini..."
+                              class="w-full rounded-2xl bg-white/70 dark:bg-slate-900/80 border border-slate-300 dark:border-slate-700 p-3 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-primaryNeon"></textarea>
+                    <div class="flex justify-end">
+                        <button type="submit" name="submit_comment" value="1"
+                                class="px-4 py-2 rounded-xl bg-gradient-to-r from-primaryNeon to-accentNeon hover:opacity-90 text-white text-xs font-extrabold shadow-md shadow-primaryNeon/25 cursor-pointer transition-all">
+                            <i class="fa-solid fa-paper-plane mr-1"></i> Kirim Komentar
+                        </button>
+                    </div>
+                </form>
+            <?php else: ?>
+                <div class="mb-6 p-3.5 rounded-2xl bg-slate-900/5 dark:bg-white/[0.03] border border-slate-300/80 dark:border-white/15 text-xs text-slate-600 dark:text-slate-300 flex items-center justify-between gap-2 flex-wrap">
+                    <span>Login dulu untuk mengirim komentar di episode ini.</span>
+                    <a href="login.php" class="px-3.5 py-1.5 rounded-xl bg-primaryNeon text-white font-bold">Login</a>
+                </div>
+            <?php endif; ?>
+
+            <!-- Daftar Komentar -->
+            <?php if (!empty($episodeComments)): ?>
+                <div class="space-y-4 max-h-[480px] overflow-y-auto pr-1">
+                    <?php foreach ($episodeComments as $cmt): 
+                        if (!is_array($cmt)) continue;
+                        $author      = $cmt['author'] ?? $cmt['username'] ?? $cmt['user']['name'] ?? 'Penonton';
+                        $avatar      = $cmt['avatar'] ?? $cmt['user']['avatar'] ?? '';
+                        $rankBadge   = $cmt['rank'] ?? '';
+                        $borderClass = getProfileAvatarBorderClass($rankBadge);
+                        $message     = $cmt['content'] ?? $cmt['comment'] ?? $cmt['message'] ?? $cmt['text'] ?? '';
+                        $date        = $cmt['createdAt'] ?? $cmt['date'] ?? $cmt['time'] ?? '';
+                        $replies     = $cmt['replies'] ?? [];
+                        if (trim((string)$message) === '') continue;
+                    ?>
+                        <div class="p-4 rounded-2xl bg-white/60 dark:bg-white/[0.04] border border-slate-300/70 dark:border-white/15">
+                            <div class="flex items-start gap-3">
+                                <?php if (!empty($avatar)): ?>
+                                    <img src="<?= htmlspecialchars($avatar); ?>"
+                                         alt="<?= htmlspecialchars($author); ?>"
+                                         onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';"
+                                         class="w-9 h-9 rounded-full object-cover flex-shrink-0 <?= htmlspecialchars($borderClass); ?>">
+                                    <div style="display:none;" class="w-9 h-9 rounded-full bg-gradient-to-br from-primaryNeon to-accentNeon text-white font-extrabold text-xs items-center justify-center flex-shrink-0 uppercase <?= htmlspecialchars($borderClass); ?>">
+                                        <?= htmlspecialchars(mb_substr($author, 0, 1)); ?>
+                                    </div>
+                                <?php else: ?>
+                                    <div class="w-9 h-9 rounded-full bg-gradient-to-br from-primaryNeon to-accentNeon text-white font-extrabold text-xs flex items-center justify-center flex-shrink-0 uppercase <?= htmlspecialchars($borderClass); ?>">
+                                        <?= htmlspecialchars(mb_substr($author, 0, 1)); ?>
+                                    </div>
+                                <?php endif; ?>
+
+                                <div class="flex-1 min-w-0">
+                                    <div class="flex items-center justify-between gap-2 flex-wrap">
+                                        <div class="flex items-center gap-2 flex-wrap">
+                                            <span class="text-xs font-extrabold text-slate-900 dark:text-white">
+                                                <?= htmlspecialchars($author); ?>
+                                            </span>
+                                            <?php if ($rankBadge !== ''): ?>
+                                                <span class="text-[9px] font-extrabold px-2 py-0.5 rounded-full bg-primaryNeon/20 text-primaryNeon border border-primaryNeon/30">
+                                                    <?= htmlspecialchars($rankBadge); ?>
+                                                </span>
+                                            <?php endif; ?>
+                                        </div>
+                                        <?php if (!empty($date)): ?>
+                                            <span class="text-[10px] text-slate-500 dark:text-slate-400">
+                                                <?= htmlspecialchars($date); ?>
+                                            </span>
+                                        <?php endif; ?>
+                                    </div>
+
+                                    <p class="text-xs text-slate-700 dark:text-slate-200 mt-1.5 leading-relaxed break-words">
+                                        <?= nl2br(htmlspecialchars($message)); ?>
+                                    </p>
+
+                                    <?php if (!empty($replies) && is_array($replies)): ?>
+                                        <div class="mt-3 pl-3 border-l-2 border-primaryNeon/40 space-y-2">
+                                            <?php foreach ($replies as $rep): 
+                                                if (!is_array($rep)) continue;
+                                                $repAuthor = $rep['author'] ?? $rep['username'] ?? $rep['user']['name'] ?? 'Penonton';
+                                                $repText   = $rep['content'] ?? $rep['comment'] ?? $rep['message'] ?? $rep['text'] ?? '';
+                                                $repDate   = $rep['createdAt'] ?? $rep['date'] ?? $rep['time'] ?? '';
+                                                if (trim((string)$repText) === '') continue;
+                                            ?>
+                                                <div class="p-2.5 rounded-xl bg-slate-900/5 dark:bg-white/[0.03] border border-slate-300/60 dark:border-white/10">
+                                                    <div class="flex items-center justify-between gap-2">
+                                                        <span class="text-[11px] font-bold text-primaryNeon"><?= htmlspecialchars($repAuthor); ?></span>
+                                                        <?php if (!empty($repDate)): ?>
+                                                            <span class="text-[9px] text-slate-400"><?= htmlspecialchars($repDate); ?></span>
+                                                        <?php endif; ?>
+                                                    </div>
+                                                    <p class="text-[11px] text-slate-700 dark:text-slate-300 mt-1 break-words">
+                                                        <?= nl2br(htmlspecialchars($repText)); ?>
+                                                    </p>
+                                                </div>
+                                            <?php endforeach; ?>
+                                        </div>
+                                    <?php endif; ?>
+                                </div>
+                            </div>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            <?php else: ?>
+                <div class="text-center py-8 text-xs text-slate-500 dark:text-slate-400">
+                    <i class="fa-regular fa-comment-dots text-2xl mb-2 block opacity-60"></i>
+                    Belum ada komentar diskusi untuk episode ini.
+                </div>
+            <?php endif; ?>
+        </section>
 
     </main>
 
@@ -550,15 +1004,34 @@ if ($uid > 0 && $favTargetId !== '') {
         const serverStatusText = document.getElementById('serverStatusText');
 
         const activeBtnClass   = 'server-btn px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer bg-emerald-500 text-white border-emerald-400 shadow-md shadow-emerald-500/30';
-        const inactiveBtnClass = 'server-btn px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer bg-white/50 dark:bg-white/5 text-slate-800 dark:text-slate-200 border-slate-900/10 dark:border-white/10 hover:border-primaryNeon';
+        const inactiveBtnClass = 'server-btn px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer bg-white/50 dark:bg-white/5 text-slate-800 dark:text-slate-200 border-slate-300/80 dark:border-white/15 hover:border-primaryNeon';
+
+        function applyStreamUrl(url, labelText) {
+            if (emptyNotice) emptyNotice.classList.add('hidden');
+            streamIframe.classList.remove('hidden');
+            streamIframe.src = url;
+            if (openNewTabBtn) {
+                openNewTabBtn.href = url;
+                openNewTabBtn.classList.remove('hidden');
+            }
+            if (serverStatusText) serverStatusText.textContent = 'Server aktif: ' + labelText;
+        }
 
         serverBtns.forEach(btn => {
             btn.addEventListener('click', () => {
-                const sId = btn.dataset.serverId;
-                if (!sId) return;
+                const sId       = btn.dataset.serverId || '';
+                const directUrl = btn.dataset.directUrl || '';
+                const label     = btn.textContent.trim();
+
+                if (!sId && !directUrl) return;
 
                 serverBtns.forEach(b => b.className = inactiveBtnClass);
                 btn.className = activeBtnClass;
+
+                if (directUrl) {
+                    applyStreamUrl(directUrl, label);
+                    return;
+                }
 
                 if (playerLoader) playerLoader.classList.remove('hidden');
                 if (serverStatusText) serverStatusText.textContent = 'Memuat server...';
@@ -571,14 +1044,7 @@ if ($uid > 0 && $favTargetId !== '') {
                     .then(res => res.json())
                     .then(data => {
                         if (data.status === 'ok' && data.url) {
-                            if (emptyNotice) emptyNotice.classList.add('hidden');
-                            streamIframe.classList.remove('hidden');
-                            streamIframe.src = data.url;
-                            if (openNewTabBtn) {
-                                openNewTabBtn.href = data.url;
-                                openNewTabBtn.classList.remove('hidden');
-                            }
-                            if (serverStatusText) serverStatusText.textContent = 'Server aktif: ' + btn.textContent.trim();
+                            applyStreamUrl(data.url, label);
                         } else {
                             if (serverStatusText) serverStatusText.textContent = 'Server gagal dimuat, coba mirror lain.';
                         }
@@ -620,7 +1086,7 @@ if ($uid > 0 && $favTargetId !== '') {
                     icon.className = 'fa-solid fa-heart';
                     text.textContent = 'Difavoritkan';
                 } else if (data.status === 'removed') {
-                    btn.className = 'px-4 py-2 rounded-xl text-xs font-bold border transition-all flex items-center gap-1.5 cursor-pointer bg-white/50 dark:bg-white/10 border-slate-900/10 dark:border-white/15 text-slate-800 dark:text-slate-100 hover:border-accentNeon hover:text-accentNeon';
+                    btn.className = 'px-4 py-2 rounded-xl text-xs font-bold border transition-all flex items-center gap-1.5 cursor-pointer bg-white/50 dark:bg-white/10 border-slate-300/80 dark:border-white/15 text-slate-800 dark:text-slate-100 hover:border-accentNeon hover:text-accentNeon';
                     icon.className = 'fa-regular fa-heart';
                     text.textContent = 'Favorit';
                 }
