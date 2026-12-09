@@ -33,11 +33,11 @@ function getAllAnime() {
     $basePath = rtrim(dirname($_SERVER['PHP_SELF'] ?? ''), '/\\');
     $apiUrl   = $protocol . "://" . ($_SERVER['HTTP_HOST'] ?? 'localhost') . $basePath . "/api-anime.php";
     $response = @file_get_contents($apiUrl);
-    
+
     if (!$response) {
         return [];
     }
-    
+
     $result = json_decode($response, true);
     return $result['data'] ?? [];
 }
@@ -48,17 +48,18 @@ function getAnimeDetail($id) {
     $basePath = rtrim(dirname($_SERVER['PHP_SELF'] ?? ''), '/\\');
     $apiUrl   = $protocol . "://" . ($_SERVER['HTTP_HOST'] ?? 'localhost') . $basePath . "/api-anime.php?id=" . intval($id);
     $response = @file_get_contents($apiUrl);
-    
+
     if (!$response) {
         return null;
     }
-    
+
     $result = json_decode($response, true);
     return $result['data'] ?? null;
 }
 
 // 4. Fungsi untuk memotong teks sinopsis yang terlalu panjang
 function limitText($text, $limit = 150) {
+    $text = (string)$text;
     if (strlen($text) <= $limit) {
         return $text;
     }
@@ -70,33 +71,30 @@ function limitText($text, $limit = 150) {
 // MANAJEMEN GENRE
 // ==========================================
 
-// Mengambil semua daftar genre dari database
 function getAllGenres() {
-    global $conn; 
+    global $conn;
     $result = mysqli_query($conn, "SELECT * FROM genres ORDER BY nama_genre ASC");
     $rows = [];
-    while ($row = mysqli_fetch_assoc($result)) {
+    while ($result && $row = mysqli_fetch_assoc($result)) {
         $rows[] = $row;
     }
     return $rows;
 }
 
-// Menambah genre baru
 function tambahGenre($data) {
     global $conn;
-    $nama_genre = htmlspecialchars($data['nama_genre']);
-    
-    if (empty($nama_genre)) {
+    $nama_genre = htmlspecialchars(trim($data['nama_genre'] ?? ''));
+
+    if ($nama_genre === '') {
         return 0;
     }
 
-    $query = "INSERT INTO genres (nama_genre) VALUES ('$nama_genre')";
-    mysqli_query($conn, $query);
+    $safe = mysqli_real_escape_string($conn, $nama_genre);
+    mysqli_query($conn, "INSERT INTO genres (nama_genre) VALUES ('$safe')");
 
     return mysqli_affected_rows($conn);
 }
 
-// Menghapus genre
 function hapusGenre($id) {
     global $conn;
     $id = intval($id);
@@ -104,62 +102,147 @@ function hapusGenre($id) {
     return mysqli_affected_rows($conn);
 }
 
-// Fungsi untuk menyimpan genre anime (dipanggil saat tambah/edit anime)
 function saveAnimeGenres($conn, $anime_id, $genres_arr) {
+    $anime_id = mysqli_real_escape_string($conn, (string)$anime_id);
     mysqli_query($conn, "DELETE FROM anime_genres WHERE anime_id = '$anime_id'");
 
     if (!empty($genres_arr)) {
         foreach ($genres_arr as $genre_id) {
-            $genre_id = mysqli_real_escape_string($conn, $genre_id);
+            $genre_id = mysqli_real_escape_string($conn, (string)$genre_id);
             mysqli_query($conn, "INSERT INTO anime_genres (anime_id, genre_id) VALUES ('$anime_id', '$genre_id')");
         }
     }
 }
 
-// Fungsi untuk mengambil daftar genre yang dimiliki oleh suatu anime
 function getGenresByAnimeId($conn, $anime_id) {
+    $anime_id = mysqli_real_escape_string($conn, (string)$anime_id);
     $query = mysqli_query($conn, "SELECT g.* FROM genres g 
                                    JOIN anime_genres ag ON g.id = ag.genre_id 
                                    WHERE ag.anime_id = '$anime_id'");
     $genres = [];
-    while ($row = mysqli_fetch_assoc($query)) {
+    while ($query && $row = mysqli_fetch_assoc($query)) {
         $genres[] = $row;
     }
     return $genres;
 }
 
-// Fungsi untuk memformat waktu menjadi "X jam lalu", "X menit lalu", dll.
 function timeAgo($timestamp) {
-    $time_ago = strtotime($timestamp);
-    $current_time = time();
-    $time_difference = $current_time - $time_ago;
-    $seconds = $time_difference;
-    
+    $time_ago        = strtotime((string)$timestamp);
+    $time_difference = time() - $time_ago;
+    $seconds         = max(0, $time_difference);
+
     $minutes = round($seconds / 60);
     $hours   = round($seconds / 3600);
     $days    = round($seconds / 86400);
-    
+
     if ($seconds <= 60) {
         return "Baru saja";
-    } else if ($minutes <= 60) {
+    } elseif ($minutes <= 60) {
         return "$minutes menit lalu";
-    } else if ($hours <= 24) {
+    } elseif ($hours <= 24) {
         return "$hours jam lalu";
     } else {
         return "$days hari lalu";
     }
 }
 
-// Fungsi untuk mengambil data riwayat tontonan berdasarkan user yang login
+
+// ==========================================================
+// RIWAYAT TONTONAN (MENDUKUNG ANIME API & DATABASE)
+// ==========================================================
+
+// Auto-setup kolom anime_slug, title, dan image_url pada tabel watch_history
+function ensureWatchHistorySchema($conn) {
+    static $checked = false;
+    if ($checked || !$conn) return;
+    $checked = true;
+
+    $tblCheck = mysqli_query($conn, "SHOW TABLES LIKE 'watch_history'");
+    if (!$tblCheck || mysqli_num_rows($tblCheck) === 0) return;
+
+    $colSlug = mysqli_query($conn, "SHOW COLUMNS FROM watch_history LIKE 'anime_slug'");
+    if ($colSlug && mysqli_num_rows($colSlug) === 0) {
+        mysqli_query($conn, "ALTER TABLE watch_history 
+            MODIFY anime_id INT(11) NULL DEFAULT NULL,
+            ADD COLUMN anime_slug VARCHAR(255) NULL DEFAULT NULL AFTER anime_id,
+            ADD COLUMN title VARCHAR(255) NULL DEFAULT NULL AFTER anime_slug,
+            ADD COLUMN image_url TEXT NULL DEFAULT NULL AFTER title");
+    }
+}
+
+// Simpan / perbarui riwayat tontonan user (mendukung slug API maupun id DB)
+function saveWatchHistory($conn, $userId, array $data) {
+    ensureWatchHistorySchema($conn);
+    $userId = (int)$userId;
+    if ($userId <= 0) return false;
+
+    $animeId   = !empty($data['anime_id']) ? (int)$data['anime_id'] : null;
+    $animeSlug = trim((string)($data['anime_slug'] ?? ''));
+    $title     = mysqli_real_escape_string($conn, trim((string)($data['title'] ?? 'Tanpa Judul')));
+    $imageUrl  = mysqli_real_escape_string($conn, trim((string)($data['image_url'] ?? '')));
+    $episode   = mysqli_real_escape_string($conn, trim((string)($data['episode'] ?? '1')));
+    $watchTime = (int)($data['watch_time'] ?? 0);
+
+    if ($animeSlug !== '') {
+        $safeSlug = mysqli_real_escape_string($conn, $animeSlug);
+        $cek = mysqli_query($conn, "SELECT id FROM watch_history WHERE user_id = $userId AND anime_slug = '$safeSlug' LIMIT 1");
+
+        if ($cek && mysqli_num_rows($cek) > 0) {
+            $row = mysqli_fetch_assoc($cek);
+            return mysqli_query($conn, "UPDATE watch_history 
+                SET episode_number = '$episode', title = '$title', image_url = '$imageUrl', watch_time = $watchTime, updated_at = NOW() 
+                WHERE id = " . (int)$row['id']);
+        }
+
+        return mysqli_query($conn, "INSERT INTO watch_history (user_id, anime_id, anime_slug, title, image_url, episode_number, watch_time, updated_at) 
+            VALUES ($userId, NULL, '$safeSlug', '$title', '$imageUrl', '$episode', $watchTime, NOW())");
+    }
+
+    if ($animeId !== null) {
+        $cek = mysqli_query($conn, "SELECT id FROM watch_history WHERE user_id = $userId AND anime_id = $animeId LIMIT 1");
+
+        if ($cek && mysqli_num_rows($cek) > 0) {
+            $row = mysqli_fetch_assoc($cek);
+            return mysqli_query($conn, "UPDATE watch_history 
+                SET episode_number = '$episode', watch_time = $watchTime, updated_at = NOW() 
+                WHERE id = " . (int)$row['id']);
+        }
+
+        return mysqli_query($conn, "INSERT INTO watch_history (user_id, anime_id, episode_number, watch_time, updated_at) 
+            VALUES ($userId, $animeId, '$episode', $watchTime, NOW())");
+    }
+
+    return false;
+}
+
+// Ambil riwayat tontonan user (gabungan API & Database)
 function getWatchHistory($conn, $user_id, $limit = 5) {
+    ensureWatchHistorySchema($conn);
     $user_id = intval($user_id);
-    $query = mysqli_query($conn, "SELECT wh.*, a.title, a.image_url 
-                                   FROM watch_history wh 
-                                   JOIN anime_list a ON wh.anime_id = a.id 
-                                   WHERE wh.user_id = $user_id 
-                                   ORDER BY wh.updated_at DESC LIMIT $limit");
+    $limit   = intval($limit);
+
+    $sql = "SELECT 
+                wh.id,
+                wh.user_id,
+                wh.anime_id,
+                wh.anime_slug,
+                COALESCE(NULLIF(wh.title, ''), a.title, 'Tanpa Judul') AS title,
+                COALESCE(NULLIF(wh.image_url, ''), a.image_url, 'https://placehold.co/300x420/131b2e/8b5cf6?text=PicterAnime') AS image_url,
+                wh.episode_number AS episode,
+                wh.watch_time,
+                wh.updated_at
+            FROM watch_history wh
+            LEFT JOIN anime_list a ON wh.anime_id = a.id
+            WHERE wh.user_id = $user_id
+            ORDER BY wh.updated_at DESC
+            LIMIT $limit";
+
+    $query   = mysqli_query($conn, $sql);
     $history = [];
-    while ($row = mysqli_fetch_assoc($query)) {
+    while ($query && $row = mysqli_fetch_assoc($query)) {
+        $row['detail_url'] = !empty($row['anime_slug'])
+            ? 'detail.php?slug=' . urlencode($row['anime_slug'])
+            : 'detail.php?id=' . intval($row['anime_id']);
         $history[] = $row;
     }
     return $history;
@@ -170,7 +253,6 @@ function getWatchHistory($conn, $user_id, $limit = 5) {
 // SISTEM RANK & KOLEKSI BORDER AVATAR (RANK, MISI, BERBAYAR)
 // ==========================================================
 
-// Auto-setup kolom active_border & tabel user_borders jika belum ada
 function ensureBorderSchema($conn) {
     static $checked = false;
     if ($checked || !$conn) return;
@@ -191,7 +273,6 @@ function ensureBorderSchema($conn) {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 }
 
-// Daftar Tingkatan Rank F - SSS+
 function getRankList() {
     return [
         ['rank' => 'F',    'title' => 'Warga Sipil',      'min_xp' => 0,     'icon' => 'fa-user',              'gradient' => 'from-slate-400 to-slate-600',                      'badge' => 'text-slate-300 bg-slate-500/15 border-slate-500/40',     'glow' => 'shadow-slate-500/20',   'ring' => 'border-slate-500/60',   'border_id' => 'rank_f'],
@@ -207,7 +288,6 @@ function getRankList() {
     ];
 }
 
-// Katalog Lengkap Semua Border Avatar (Rank, Misi, dan Berbayar)
 function getAllAvatarBorders() {
     return [
         // --- KATEGORI 1: HADIAH RANK ---
@@ -312,7 +392,6 @@ function getAllAvatarBorders() {
     ];
 }
 
-// Cek progres misi user secara dinamis
 function getUserMissionProgress($conn, $userData, $border) {
     $type   = $border['mission_type'] ?? '';
     $target = (int)($border['mission_target'] ?? 1);
@@ -340,7 +419,6 @@ function getUserMissionProgress($conn, $userData, $border) {
     return ['current' => 0, 'target' => $target, 'completed' => false];
 }
 
-// Ambil daftar ID border yang sudah dimiliki user
 function getUserUnlockedBorderIds($conn, $userData) {
     ensureBorderSchema($conn);
     $uid     = (int)($userData['id'] ?? 0);
@@ -370,10 +448,9 @@ function getUserUnlockedBorderIds($conn, $userData) {
     return array_unique($unlocked);
 }
 
-// Ambil detail Rank user
 function getUserRankData($xp) {
-    $xp = max(0, (int)$xp);
-    $ranks = getRankList();
+    $xp           = max(0, (int)$xp);
+    $ranks        = getRankList();
     $currentIndex = 0;
 
     foreach ($ranks as $index => $r) {
@@ -414,7 +491,6 @@ function getUserRankData($xp) {
     ];
 }
 
-// Ambil data Border yang sedang dipakai user (active_border)
 function getActiveBorderData($conn, $userData) {
     ensureBorderSchema($conn);
     $all      = getAllAvatarBorders();
@@ -429,7 +505,6 @@ function getActiveBorderData($conn, $userData) {
     return $all[$rankData['border_id']] ?? $all['rank_f'];
 }
 
-// Render Avatar dengan Border Pilihan User ('sm' | 'md' | 'lg')
 function renderAvatarWithFrame($avatarPath, $username, $borderData, $size = 'lg', $fallbackGradient = 'from-primaryNeon to-accentNeon') {
     $sizes = [
         'sm' => ['wrap' => 'w-8 h-8',          'pad' => 'p-[2px]',   'inner' => 'p-[1px]',   'text' => 'text-xs',   'ornament' => 'hidden'],
@@ -467,7 +542,6 @@ function renderAvatarWithFrame($avatarPath, $username, $borderData, $size = 'lg'
     return $html;
 }
 
-// Tambah EXP saat menonton
 function addWatchExp($conn, $user_id, $xp_gain = 25) {
     $user_id = (int)$user_id;
     $xp_gain = (int)$xp_gain;
@@ -477,11 +551,10 @@ function addWatchExp($conn, $user_id, $xp_gain = 25) {
 
     $res = mysqli_query($conn, "SELECT xp FROM users WHERE id = $user_id LIMIT 1");
     if ($res && $row = mysqli_fetch_assoc($res)) {
-        $rankInfo = getUserRankData($row['xp']);
+        $rankInfo     = getUserRankData($row['xp']);
         $newRankLabel = mysqli_real_escape_string($conn, "Rank " . $rankInfo['rank'] . " - " . $rankInfo['title']);
         mysqli_query($conn, "UPDATE users SET level = '$newRankLabel' WHERE id = $user_id");
         return $rankInfo;
     }
     return false;
 }
-?>

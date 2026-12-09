@@ -292,6 +292,31 @@ function getAnimeDocMedia(array $params): array
     );
 }
 
+/**
+ * Mengambil URL embed streaming berdasarkan serverId
+ */
+function getAnimeStreamServer(string $serverId): string
+{
+    if (empty($serverId)) {
+        return '';
+    }
+
+    // Sesuaikan prefix path (/api/v2/anime/server/ atau /anime/server/) sesuai base URL API kamu
+    $response = fetchAnimeDoc('/anime/server/' . urlencode($serverId));
+    $root     = $response['data'] ?? $response;
+
+    // Ambil URL embed dari berbagai kemungkinan key JSON
+    if (is_string($root)) {
+        return $root;
+    }
+
+    return $root['url'] 
+        ?? $root['embedUrl'] 
+        ?? $root['streamUrl'] 
+        ?? $root['link'] 
+        ?? '';
+}
+
 // ========================================
 // ANIME YANG BISA DIPUTAR
 // ========================================
