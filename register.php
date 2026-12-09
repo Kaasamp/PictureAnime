@@ -141,37 +141,131 @@ if (isset($_POST['register'])) {
             background-image: radial-gradient(rgba(139, 92, 246, 0.15) 1px, transparent 1px);
             background-size: 24px 24px;
         }
+
+        /* ==================== ULTRA SMOOTH ANIMATION SUITE ==================== */
+        @keyframes topBarDrop {
+            0% { opacity: 0; transform: translateY(-20px); }
+            100% { opacity: 1; transform: translateY(0); }
+        }
+        @keyframes cardEntrance {
+            0% { opacity: 0; transform: translateY(26px) scale(0.97); }
+            100% { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        @keyframes btnShimmer {
+            0% { background-position: 0% 50%; }
+            50% { background-position: 100% 50%; }
+            100% { background-position: 0% 50%; }
+        }
+        @keyframes textGradientFlow {
+            0% { background-position: 0% 50%; }
+            50% { background-position: 100% 50%; }
+            100% { background-position: 0% 50%; }
+        }
+        @keyframes sparkFloat {
+            0% { transform: translateY(100vh) scale(0) rotate(0deg); opacity: 0; }
+            15% { opacity: 0.65; }
+            85% { opacity: 0.45; }
+            100% { transform: translateY(-12vh) scale(1.2) rotate(360deg); opacity: 0; }
+        }
+        @keyframes orbDrift1 {
+            0%, 100% { transform: translate(0, 0) scale(1); }
+            50% { transform: translate(45px, 28px) scale(1.14); }
+        }
+        @keyframes orbDrift2 {
+            0%, 100% { transform: translate(0, 0) scale(1); }
+            50% { transform: translate(-40px, -25px) scale(1.14); }
+        }
+        @keyframes themeSpin {
+            0% { transform: rotate(0deg) scale(1); }
+            50% { transform: rotate(180deg) scale(1.22); }
+            100% { transform: rotate(360deg) scale(1); }
+        }
+
+        #scrollProgressBar {
+            position: fixed;
+            top: 0;
+            left: 0;
+            height: 3px;
+            width: 0%;
+            z-index: 999;
+            background: linear-gradient(90deg, #8b5cf6, #ec4899, #38bdf8, #8b5cf6);
+            background-size: 300% 100%;
+            animation: textGradientFlow 4s linear infinite;
+            box-shadow: 0 0 12px rgba(139, 92, 246, 0.7);
+            pointer-events: none;
+            transition: width 0.08s linear;
+        }
+
+        .top-nav-anim {
+            animation: topBarDrop 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+
+        .register-card-anim {
+            animation: cardEntrance 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+
+        .gradient-btn-anim {
+            background-size: 220% 220%;
+            animation: btnShimmer 3.8s ease infinite;
+        }
+
+        .bg-orb-1 { animation: orbDrift1 15s ease-in-out infinite; }
+        .bg-orb-2 { animation: orbDrift2 19s ease-in-out infinite; }
+
+        .spark-dot {
+            position: absolute;
+            border-radius: 9999px;
+            pointer-events: none;
+            animation: sparkFloat linear infinite;
+        }
+
+        .theme-spin {
+            animation: themeSpin 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                animation-duration: 0.01ms !important;
+                animation-iteration-count: 1 !important;
+                transition-duration: 0.01ms !important;
+            }
+        }
     </style>
 </head>
 <body class="bg-slate-50 dark:bg-darkBg text-slate-900 dark:text-slate-100 min-h-screen flex items-center justify-center p-4 sm:p-6 relative overflow-x-hidden bg-grid-pattern selection:bg-primaryNeon selection:text-white transition-colors duration-300">
 
-    <!-- Ambient Glow & Interactive Cursor Spotlight -->
-    <div id="cursorGlow" class="pointer-events-none fixed w-[500px] h-[500px] rounded-full bg-accentNeon/15 blur-[120px] -translate-x-1/2 -translate-y-1/2 transition-transform duration-75 hidden md:block"></div>
-    <div class="fixed -top-32 -right-32 w-96 h-96 bg-primaryNeon/20 rounded-full blur-3xl pointer-events-none"></div>
-    <div class="fixed -bottom-32 -left-32 w-96 h-96 bg-accentNeon/20 rounded-full blur-3xl pointer-events-none"></div>
+    <!-- ==================== TOP SCROLL PROGRESS BAR ==================== -->
+    <div id="scrollProgressBar" aria-hidden="true"></div>
+
+    <!-- Ambient Glow, Sparks & Interactive Cursor Spotlight -->
+    <div id="ambientParticles" class="fixed inset-0 pointer-events-none overflow-hidden z-0" aria-hidden="true">
+        <div id="cursorGlow" class="pointer-events-none fixed w-[500px] h-[500px] rounded-full bg-accentNeon/15 blur-[120px] -translate-x-1/2 -translate-y-1/2 transition-transform duration-75 hidden md:block"></div>
+        <div class="bg-orb-1 fixed -top-32 -right-32 w-96 h-96 bg-primaryNeon/20 rounded-full blur-3xl pointer-events-none"></div>
+        <div class="bg-orb-2 fixed -bottom-32 -left-32 w-96 h-96 bg-accentNeon/20 rounded-full blur-3xl pointer-events-none"></div>
+    </div>
 
     <!-- Top Navigation Bar -->
-    <div class="fixed top-4 left-4 right-4 flex items-center justify-between z-20 max-w-6xl mx-auto">
-        <a href="index.php" class="group inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/80 dark:bg-cardBg/80 backdrop-blur-md border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:border-primaryNeon hover:text-primaryNeon transition-all shadow-sm">
-            <i class="fa-solid fa-arrow-left transition-transform group-hover:-translate-x-1"></i>
+    <div class="top-nav-anim fixed top-4 left-4 right-4 flex items-center justify-between z-20 max-w-6xl mx-auto">
+        <a href="index.php" class="group inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/80 dark:bg-cardBg/80 backdrop-blur-md border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:border-primaryNeon hover:text-primaryNeon hover:-translate-x-0.5 active:scale-95 transition-all shadow-sm">
+            <i class="fa-solid fa-arrow-left transition-transform duration-300 group-hover:-translate-x-1"></i>
             <span>Kembali ke Beranda</span>
         </a>
 
-        <button id="themeToggle" type="button" class="w-9 h-9 rounded-full bg-white/80 dark:bg-cardBg/80 backdrop-blur-md border border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-600 dark:text-amber-400 hover:border-primaryNeon transition-all shadow-sm" title="Ganti Tema">
+        <button id="themeToggle" type="button" class="w-9 h-9 rounded-full bg-white/80 dark:bg-cardBg/80 backdrop-blur-md border border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-600 dark:text-amber-400 hover:border-primaryNeon hover:scale-105 active:scale-95 transition-all shadow-sm" title="Ganti Tema">
             <i id="themeIcon" class="fa-solid fa-sun text-xs"></i>
         </button>
     </div>
 
     <!-- Main Container (Split Card) -->
-    <div class="w-full max-w-4xl grid grid-cols-1 lg:grid-cols-12 bg-white/90 dark:bg-cardBg/90 backdrop-blur-2xl border border-slate-200/80 dark:border-slate-800/80 rounded-3xl shadow-2xl overflow-hidden relative z-10 my-14 lg:my-6 <?= isset($error) ? 'animate-shake' : ''; ?>">
+    <div class="register-card-anim w-full max-w-4xl grid grid-cols-1 lg:grid-cols-12 bg-white/90 dark:bg-cardBg/90 backdrop-blur-2xl border border-slate-200/80 dark:border-slate-800/80 hover:border-primaryNeon/40 rounded-3xl shadow-2xl overflow-hidden relative z-10 my-14 lg:my-6 transition-colors duration-300 <?= isset($error) ? 'animate-shake' : ''; ?>">
 
         <!-- Sisi Kiri: Showcase Benefit Member (Desktop) -->
         <div class="hidden lg:flex lg:col-span-5 relative bg-gradient-to-br from-slate-900 via-[#1a1635] to-slate-950 p-8 flex-col justify-between text-white overflow-hidden border-r border-slate-800">
-            <div class="absolute inset-0 opacity-20" style="background-image: url('https://images.unsplash.com/photo-1618336753974-aae8e04506aa?q=80&w=800&auto=format&fit=crop'); background-size: cover; background-position: center;"></div>
+            <div class="absolute inset-0 opacity-20 transition-transform duration-700 hover:scale-105" style="background-image: url('https://images.unsplash.com/photo-1618336753974-aae8e04506aa?q=80&w=800&auto=format&fit=crop'); background-size: cover; background-position: center;"></div>
             <div class="absolute inset-0 bg-gradient-to-t from-darkBg via-darkBg/80 to-transparent"></div>
 
             <div class="relative z-10">
-                <img src="assets/img/PicterAnimeLogo.png" alt="PicterAnime" class="h-14 w-auto object-contain mb-6 animate-float">
+                <img src="assets/img/PicterAnimeLogo.png" alt="PicterAnime" class="h-14 w-auto object-contain mb-6 animate-float drop-shadow-[0_0_14px_rgba(236,72,153,0.45)]">
                 <span class="inline-block px-3 py-1 rounded-full bg-accentNeon/20 border border-accentNeon/40 text-accentNeon text-[10px] font-bold uppercase tracking-wider mb-3">
                     Gratis & Instan
                 </span>
@@ -185,20 +279,20 @@ if (isset($_POST['register'])) {
 
             <!-- Langkah Registrasi -->
             <div class="relative z-10 space-y-3 pt-6 border-t border-slate-800/80">
-                <div class="flex items-center gap-3 text-xs text-slate-300">
-                    <div class="w-7 h-7 rounded-lg bg-primaryNeon/20 text-primaryNeon flex items-center justify-center flex-shrink-0 font-bold">
+                <div class="group flex items-center gap-3 text-xs text-slate-300 hover:text-white transition-colors">
+                    <div class="w-7 h-7 rounded-lg bg-primaryNeon/20 text-primaryNeon flex items-center justify-center flex-shrink-0 font-bold transition-transform duration-300 group-hover:scale-110">
                         1
                     </div>
                     <span>Isi data akun & pilih tujuan OTP</span>
                 </div>
-                <div class="flex items-center gap-3 text-xs text-slate-300">
-                    <div class="w-7 h-7 rounded-lg bg-accentNeon/20 text-accentNeon flex items-center justify-center flex-shrink-0 font-bold">
+                <div class="group flex items-center gap-3 text-xs text-slate-300 hover:text-white transition-colors">
+                    <div class="w-7 h-7 rounded-lg bg-accentNeon/20 text-accentNeon flex items-center justify-center flex-shrink-0 font-bold transition-transform duration-300 group-hover:scale-110">
                         2
                     </div>
                     <span>Masukkan 6 digit kode verifikasi</span>
                 </div>
-                <div class="flex items-center gap-3 text-xs text-slate-300">
-                    <div class="w-7 h-7 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center flex-shrink-0">
+                <div class="group flex items-center gap-3 text-xs text-slate-300 hover:text-white transition-colors">
+                    <div class="w-7 h-7 rounded-lg bg-emerald-500/20 text-emerald-400 flex items-center justify-center flex-shrink-0 transition-transform duration-300 group-hover:scale-110">
                         <i class="fa-solid fa-crown text-[11px]"></i>
                     </div>
                     <span>Akses penuh streaming & sistem Rank!</span>
@@ -209,7 +303,7 @@ if (isset($_POST['register'])) {
         <!-- Sisi Kanan: Form Register Interaktif -->
         <div class="lg:col-span-7 p-6 sm:p-9 flex flex-col justify-center">
             <div class="text-center lg:text-left mb-6">
-                <img src="assets/img/PicterAnimeLogo.png" alt="PicterAnime" class="h-12 mx-auto lg:hidden mb-3 object-contain">
+                <img src="assets/img/PicterAnimeLogo.png" alt="PicterAnime" class="h-12 mx-auto lg:hidden mb-3 object-contain animate-float">
                 <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
                     Buat Akun Baru
                 </h1>
@@ -221,7 +315,7 @@ if (isset($_POST['register'])) {
             <!-- Alert Error -->
             <?php if (isset($error)) : ?>
                 <div class="mb-4 text-xs text-red-500 dark:text-red-400 bg-red-500/10 border border-red-500/20 p-3 rounded-2xl flex items-center gap-2.5 font-medium">
-                    <i class="fa-solid fa-circle-exclamation text-sm flex-shrink-0"></i>
+                    <i class="fa-solid fa-circle-exclamation text-sm flex-shrink-0 animate-bounce"></i>
                     <span><?= htmlspecialchars($error); ?></span>
                 </div>
             <?php endif; ?>
@@ -233,7 +327,7 @@ if (isset($_POST['register'])) {
                         Username
                     </label>
                     <div class="relative group">
-                        <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400 group-focus-within:text-primaryNeon transition-colors">
+                        <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400 group-focus-within:text-primaryNeon group-focus-within:scale-110 transition-all">
                             <i class="fa-solid fa-user text-xs"></i>
                         </span>
                         <input type="text" id="usernameInput" name="username" placeholder="Masukkan username"
@@ -249,7 +343,7 @@ if (isset($_POST['register'])) {
                             Email (Gmail)
                         </label>
                         <div class="relative group">
-                            <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400 group-focus-within:text-primaryNeon transition-colors">
+                            <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400 group-focus-within:text-primaryNeon group-focus-within:scale-110 transition-all">
                                 <i class="fa-solid fa-envelope text-xs"></i>
                             </span>
                             <input type="email" id="emailInput" name="email" placeholder="contoh@gmail.com"
@@ -263,7 +357,7 @@ if (isset($_POST['register'])) {
                             Nomor WhatsApp
                         </label>
                         <div class="relative group">
-                            <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400 group-focus-within:text-emerald-500 transition-colors">
+                            <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400 group-focus-within:text-emerald-500 group-focus-within:scale-110 transition-all">
                                 <i class="fa-brands fa-whatsapp text-sm"></i>
                             </span>
                             <input type="tel" id="waInput" name="whatsapp" placeholder="083-xxx-xxx"
@@ -280,12 +374,12 @@ if (isset($_POST['register'])) {
                             Password
                         </label>
                         <div class="relative group">
-                            <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400 group-focus-within:text-primaryNeon transition-colors">
+                            <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400 group-focus-within:text-primaryNeon group-focus-within:scale-110 transition-all">
                                 <i class="fa-solid fa-lock text-xs"></i>
                             </span>
                             <input type="password" id="passInput" name="password" placeholder="Masukkan password" required
                                 class="w-full bg-slate-100/80 dark:bg-darkBg border border-slate-300 dark:border-slate-700/80 rounded-xl py-2.5 pl-10 pr-9 text-sm text-slate-900 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-primaryNeon focus:ring-4 focus:ring-primaryNeon/15 transition-all">
-                            <button type="button" data-target="passInput" class="toggle-pass absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-primaryNeon transition-colors">
+                            <button type="button" data-target="passInput" class="toggle-pass absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-primaryNeon hover:scale-110 active:scale-95 transition-all">
                                 <i class="fa-solid fa-eye text-xs"></i>
                             </button>
                         </div>
@@ -296,15 +390,15 @@ if (isset($_POST['register'])) {
                             <label for="confirmInput" class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
                                 Konfirmasi
                             </label>
-                            <span id="matchBadge" class="text-[10px] font-bold hidden"></span>
+                            <span id="matchBadge" class="text-[10px] font-bold hidden transition-all"></span>
                         </div>
                         <div class="relative group">
-                            <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400 group-focus-within:text-primaryNeon transition-colors">
+                            <span class="absolute inset-y-0 left-0 pl-3.5 flex items-center text-slate-400 group-focus-within:text-primaryNeon group-focus-within:scale-110 transition-all">
                                 <i class="fa-solid fa-shield-check text-xs"></i>
                             </span>
                             <input type="password" id="confirmInput" name="confirm_password" placeholder="Ulangi password" required
                                 class="w-full bg-slate-100/80 dark:bg-darkBg border border-slate-300 dark:border-slate-700/80 rounded-xl py-2.5 pl-10 pr-9 text-sm text-slate-900 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-primaryNeon focus:ring-4 focus:ring-primaryNeon/15 transition-all">
-                            <button type="button" data-target="confirmInput" class="toggle-pass absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-primaryNeon transition-colors">
+                            <button type="button" data-target="confirmInput" class="toggle-pass absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-primaryNeon hover:scale-110 active:scale-95 transition-all">
                                 <i class="fa-solid fa-eye text-xs"></i>
                             </button>
                         </div>
@@ -317,16 +411,16 @@ if (isset($_POST['register'])) {
                         Pilih Metode Verifikasi OTP
                     </label>
                     <div class="grid grid-cols-2 gap-3">
-                        <label class="cursor-pointer">
+                        <label class="cursor-pointer group">
                             <input type="radio" name="otp_method" value="gmail" class="peer sr-only" <?= (!isset($_POST['otp_method']) || $_POST['otp_method'] === 'gmail') ? 'checked' : ''; ?>>
-                            <div class="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-slate-100/80 dark:bg-darkBg border border-slate-300 dark:border-slate-700/80 text-slate-500 dark:text-slate-400 text-xs font-bold peer-checked:border-purple-500 peer-checked:bg-purple-500/10 peer-checked:text-purple-600 dark:peer-checked:text-purple-400 transition-all">
-                                <i class="fa-solid fa-envelope"></i> Gmail
+                            <div class="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-slate-100/80 dark:bg-darkBg border border-slate-300 dark:border-slate-700/80 text-slate-500 dark:text-slate-400 text-xs font-bold peer-checked:border-purple-500 peer-checked:bg-purple-500/10 peer-checked:text-purple-600 dark:peer-checked:text-purple-400 group-hover:scale-[1.02] active:scale-95 transition-all">
+                                <i class="fa-solid fa-envelope transition-transform group-hover:scale-110"></i> Gmail
                             </div>
                         </label>
-                        <label class="cursor-pointer">
+                        <label class="cursor-pointer group">
                             <input type="radio" name="otp_method" value="whatsapp" class="peer sr-only" <?= (isset($_POST['otp_method']) && $_POST['otp_method'] === 'whatsapp') ? 'checked' : ''; ?>>
-                            <div class="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-slate-100/80 dark:bg-darkBg border border-slate-300 dark:border-slate-700/80 text-slate-500 dark:text-slate-400 text-xs font-bold peer-checked:border-emerald-500 peer-checked:bg-emerald-500/10 peer-checked:text-emerald-600 dark:peer-checked:text-emerald-400 transition-all">
-                                <i class="fa-brands fa-whatsapp text-sm"></i> WhatsApp
+                            <div class="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-slate-100/80 dark:bg-darkBg border border-slate-300 dark:border-slate-700/80 text-slate-500 dark:text-slate-400 text-xs font-bold peer-checked:border-emerald-500 peer-checked:bg-emerald-500/10 peer-checked:text-emerald-600 dark:peer-checked:text-emerald-400 group-hover:scale-[1.02] active:scale-95 transition-all">
+                                <i class="fa-brands fa-whatsapp text-sm transition-transform group-hover:scale-110"></i> WhatsApp
                             </div>
                         </label>
                     </div>
@@ -335,20 +429,49 @@ if (isset($_POST['register'])) {
                 <!-- Submit Button -->
                 <div class="pt-1">
                     <button type="submit" id="submitBtn" name="register"
-                        class="w-full py-3.5 bg-gradient-to-r from-purple-600 to-pink-500 text-white font-bold text-sm rounded-xl shadow-lg shadow-purple-500/25 hover:opacity-95 active:scale-[0.99] transition-all flex items-center justify-center gap-2 cursor-pointer">
+                        class="w-full py-3.5 bg-gradient-to-r from-purple-600 to-pink-500 gradient-btn-anim text-white font-bold text-sm rounded-xl shadow-lg shadow-purple-500/25 hover:opacity-95 hover:scale-[1.01] active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer">
                         <span id="btnText">Daftar & Kirim OTP</span>
-                        <i id="btnIcon" class="fa-solid fa-paper-plane text-xs"></i>
+                        <i id="btnIcon" class="fa-solid fa-paper-plane text-xs transition-transform"></i>
                     </button>
                 </div>
             </form>
 
             <p class="text-xs text-slate-500 dark:text-slate-400 text-center mt-5 pt-4 border-t border-slate-200/80 dark:border-slate-800">
-                Sudah punya akun? <a href="login.php" class="text-primaryNeon dark:text-purple-400 font-bold hover:underline ml-1">Login di sini</a>
+                Sudah punya akun? <a href="login.php" class="text-primaryNeon dark:text-purple-400 font-bold hover:underline ml-1 transition-colors">Login di sini</a>
             </p>
         </div>
     </div>
 
     <script>
+        // ==================== SCROLL PROGRESS & FLOATING SPARKS ====================
+        document.addEventListener('DOMContentLoaded', () => {
+            const progressBar = document.getElementById('scrollProgressBar');
+            window.addEventListener('scroll', () => {
+                if (!progressBar) return;
+                const docHeight = document.documentElement.scrollHeight - window.innerHeight;
+                const scrolled = docHeight > 0 ? (window.scrollY / docHeight) * 100 : 0;
+                progressBar.style.width = scrolled + '%';
+            }, { passive: true });
+
+            const particleContainer = document.getElementById('ambientParticles');
+            if (particleContainer && window.innerWidth >= 640) {
+                const colors = ['rgba(139,92,246,0.55)', 'rgba(236,72,153,0.55)', 'rgba(56,189,248,0.45)', 'rgba(251,191,36,0.45)'];
+                for (let i = 0; i < 12; i++) {
+                    const dot = document.createElement('span');
+                    const size = Math.floor(Math.random() * 5) + 3;
+                    dot.className = 'spark-dot';
+                    dot.style.width = size + 'px';
+                    dot.style.height = size + 'px';
+                    dot.style.left = (Math.random() * 100) + '%';
+                    dot.style.background = colors[i % colors.length];
+                    dot.style.boxShadow = `0 0 ${size * 3}px ${colors[i % colors.length]}`;
+                    dot.style.animationDuration = (Math.random() * 12 + 12) + 's';
+                    dot.style.animationDelay = '-' + (Math.random() * 15) + 's';
+                    particleContainer.appendChild(dot);
+                }
+            }
+        });
+
         // 1. Efek Cahaya Mengikuti Kursor
         const cursorGlow = document.getElementById('cursorGlow');
         document.addEventListener('mousemove', (e) => {
@@ -369,6 +492,9 @@ if (isset($_POST['register'])) {
                 input.type = isHidden ? 'text' : 'password';
                 icon.classList.toggle('fa-eye', !isHidden);
                 icon.classList.toggle('fa-eye-slash', isHidden);
+                icon.classList.remove('theme-spin');
+                void icon.offsetWidth;
+                icon.classList.add('theme-spin');
                 input.focus();
             });
         });
@@ -386,10 +512,10 @@ if (isset($_POST['register'])) {
             matchBadge.classList.remove('hidden');
             if (passInput.value === confirmInput.value) {
                 matchBadge.textContent = '✓ Cocok';
-                matchBadge.className   = 'text-[10px] font-bold text-emerald-500';
+                matchBadge.className   = 'text-[10px] font-bold text-emerald-500 transition-all';
             } else {
                 matchBadge.textContent = '✕ Tidak cocok';
-                matchBadge.className   = 'text-[10px] font-bold text-red-400';
+                matchBadge.className   = 'text-[10px] font-bold text-red-400 transition-all';
             }
         }
         passInput.addEventListener('input', checkPasswordMatch);
@@ -427,6 +553,9 @@ if (isset($_POST['register'])) {
             htmlEl.classList.toggle('dark');
             localStorage.setItem('theme', htmlEl.classList.contains('dark') ? 'dark' : 'light');
             syncIcon();
+            themeIcon.classList.remove('theme-spin');
+            void themeIcon.offsetWidth;
+            themeIcon.classList.add('theme-spin');
         });
     </script>
 </body>

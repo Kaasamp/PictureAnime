@@ -605,6 +605,11 @@ if ($uid > 0 && $favTargetId !== '') {
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <style>
         body { font-family: 'Inter', sans-serif; }
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: #0b0f19; }
+        ::-webkit-scrollbar-thumb { background: #1f293d; border-radius: 4px; }
+
+        /* ==================== AMBIENT & ULTRA SMOOTH ANIMATION SUITE ==================== */
         @keyframes ambientPulse {
             0%, 100% { transform: scale(1.22) translate3d(0, 0, 0); opacity: 0.45; }
             50%      { transform: scale(1.30) translate3d(0, -1%, 0); opacity: 0.62; }
@@ -612,12 +617,136 @@ if ($uid > 0 && $favTargetId !== '') {
         .ambient-glow-anim {
             animation: ambientPulse 10s ease-in-out infinite;
         }
+        @keyframes navDrop {
+            0% { opacity: 0; transform: translateY(-100%); }
+            100% { opacity: 1; transform: translateY(0); }
+        }
+        @keyframes panelEntrance {
+            0% { opacity: 0; transform: translateY(24px) scale(0.98); }
+            100% { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        @keyframes btnShimmer {
+            0% { background-position: 0% 50%; }
+            50% { background-position: 100% 50%; }
+            100% { background-position: 0% 50%; }
+        }
+        @keyframes textGradientFlow {
+            0% { background-position: 0% 50%; }
+            50% { background-position: 100% 50%; }
+            100% { background-position: 0% 50%; }
+        }
+        @keyframes heartBurst {
+            0% { transform: scale(1); }
+            35% { transform: scale(1.42) rotate(-10deg); }
+            65% { transform: scale(0.9) rotate(8deg); }
+            100% { transform: scale(1) rotate(0deg); }
+        }
+        @keyframes sparkFloat {
+            0% { transform: translateY(100vh) scale(0) rotate(0deg); opacity: 0; }
+            15% { opacity: 0.65; }
+            85% { opacity: 0.45; }
+            100% { transform: translateY(-12vh) scale(1.2) rotate(360deg); opacity: 0; }
+        }
+        @keyframes themeSpin {
+            0% { transform: rotate(0deg) scale(1); }
+            50% { transform: rotate(180deg) scale(1.22); }
+            100% { transform: rotate(360deg) scale(1); }
+        }
+        @keyframes commentSlideIn {
+            0% { opacity: 0; transform: translateY(14px) scale(0.98); }
+            100% { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        @keyframes toastSlideUp {
+            0% { opacity: 0; transform: translateY(24px) scale(0.92); }
+            100% { opacity: 1; transform: translateY(0) scale(1); }
+        }
+
+        #scrollProgressBar {
+            position: fixed;
+            top: 0;
+            left: 0;
+            height: 3px;
+            width: 0%;
+            z-index: 999;
+            background: linear-gradient(90deg, #8b5cf6, #ec4899, #38bdf8, #8b5cf6);
+            background-size: 300% 100%;
+            animation: textGradientFlow 4s linear infinite;
+            box-shadow: 0 0 12px rgba(139, 92, 246, 0.7);
+            pointer-events: none;
+            transition: width 0.08s linear;
+        }
+
+        header {
+            animation: navDrop 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
+        }
+
+        .watch-panel-anim {
+            opacity: 0;
+            transform: translateY(24px) scale(0.98);
+            transition: opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1),
+                        transform 0.65s cubic-bezier(0.22, 1, 0.36, 1),
+                        border-color 0.3s ease,
+                        box-shadow 0.35s ease;
+        }
+        .watch-panel-anim.is-visible {
+            opacity: 1;
+            transform: translateY(0) scale(1);
+        }
+
+        .player-glow-box {
+            animation: panelEntrance 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
+            transition: box-shadow 0.45s ease, border-color 0.35s ease;
+        }
+        .player-glow-box:hover {
+            border-color: rgba(139, 92, 246, 0.55);
+            box-shadow: 0 24px 100px -12px rgba(139, 92, 246, 0.55);
+        }
+
+        .gradient-btn-anim {
+            background-size: 220% 220%;
+            animation: btnShimmer 3.8s ease infinite;
+        }
+
+        .heart-burst-anim {
+            animation: heartBurst 0.55s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+        }
+
+        .comment-card-anim {
+            opacity: 0;
+            animation: commentSlideIn 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+        }
+
+        #xpToast {
+            animation: toastSlideUp 0.45s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+        }
+
+        .spark-dot {
+            position: absolute;
+            border-radius: 9999px;
+            pointer-events: none;
+            animation: sparkFloat linear infinite;
+        }
+
+        .theme-spin {
+            animation: themeSpin 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                animation-duration: 0.01ms !important;
+                animation-iteration-count: 1 !important;
+                transition-duration: 0.01ms !important;
+            }
+        }
     </style>
 </head>
 <body class="relative bg-slate-100 text-slate-900 dark:bg-darkBg dark:text-slate-100 min-h-screen transition-colors duration-300 overflow-x-hidden">
 
-    <!-- ==================== AMBIENT GLOW BACKGROUND ==================== -->
-    <div class="fixed inset-0 -z-10 overflow-hidden pointer-events-none select-none">
+    <!-- ==================== TOP SCROLL PROGRESS BAR ==================== -->
+    <div id="scrollProgressBar" aria-hidden="true"></div>
+
+    <!-- ==================== AMBIENT GLOW BACKGROUND & SPARKS ==================== -->
+    <div id="ambientParticles" class="fixed inset-0 -z-10 overflow-hidden pointer-events-none select-none">
         <?php if (!empty($animePoster)): ?>
             <img id="ambientPosterGlow"
                  src="<?= htmlspecialchars($animePoster); ?>"
@@ -638,15 +767,15 @@ if ($uid > 0 && $favTargetId !== '') {
     <!-- Navbar Transparan -->
     <header class="sticky top-0 z-50 bg-white/45 dark:bg-darkBg/35 backdrop-blur-xl border-b border-slate-900/10 dark:border-white/10">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between">
-            <div class="flex items-center gap-3 cursor-pointer" onclick="window.location.href='index.php'">
-                <img src="assets/img/PicterAnimeLogo.png" alt="Picter Anime Logo" class="h-20 sm:h-24 w-37 object-contain">
+            <div class="flex items-center gap-3 cursor-pointer group" onclick="window.location.href='index.php'">
+                <img src="assets/img/PicterAnimeLogo.png" alt="Picter Anime Logo" class="h-20 sm:h-24 w-37 object-contain transition-transform duration-300 group-hover:scale-105 group-hover:drop-shadow-[0_0_12px_rgba(139,92,246,0.5)]">
             </div>
             <div class="flex items-center gap-3">
-                <button id="themeToggleBtn" type="button" class="w-10 h-10 rounded-full bg-white/60 dark:bg-white/10 backdrop-blur-md border border-slate-900/10 dark:border-white/15 flex items-center justify-center text-slate-700 dark:text-amber-400 hover:border-primaryNeon transition-all" title="Ganti Mode Gelap / Terang">
+                <button id="themeToggleBtn" type="button" class="w-10 h-10 rounded-full bg-white/60 dark:bg-white/10 backdrop-blur-md border border-slate-900/10 dark:border-white/15 flex items-center justify-center text-slate-700 dark:text-amber-400 hover:border-primaryNeon hover:scale-105 active:scale-95 transition-all" title="Ganti Mode Gelap / Terang">
                     <i id="themeIcon" class="fa-solid fa-sun"></i>
                 </button>
-                <a href="<?= htmlspecialchars($backUrl); ?>" class="px-5 py-2.5 bg-white/60 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/20 backdrop-blur-md text-slate-800 dark:text-slate-100 text-sm font-semibold rounded-xl border border-slate-900/10 dark:border-white/15 flex items-center gap-2 transition-all">
-                    <i class="fa-solid fa-arrow-left"></i> Kembali ke Detail
+                <a href="<?= htmlspecialchars($backUrl); ?>" class="group px-5 py-2.5 bg-white/60 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/20 hover:-translate-x-0.5 backdrop-blur-md text-slate-800 dark:text-slate-100 text-sm font-semibold rounded-xl border border-slate-900/10 dark:border-white/15 flex items-center gap-2 transition-all">
+                    <i class="fa-solid fa-arrow-left transition-transform duration-300 group-hover:-translate-x-1"></i> Kembali ke Detail
                 </a>
             </div>
         </div>
@@ -656,20 +785,20 @@ if ($uid > 0 && $favTargetId !== '') {
 
         <!-- Peringatan Server untuk Mode API -->
         <?php if ($isApi): ?>
-        <div class="px-4 py-3 rounded-2xl bg-amber-500/15 backdrop-blur-xl border border-amber-500/30 text-amber-800 dark:text-amber-200 text-xs flex flex-wrap items-center justify-between gap-2">
-            <span><i class="fa-solid fa-circle-info mr-1.5"></i> Jika layar video menolak koneksi (<i>refused to connect</i>), pilih <b>Server lain</b> di bawah atau buka di tab baru.</span>
+        <div class="watch-panel-anim px-4 py-3 rounded-2xl bg-amber-500/15 backdrop-blur-xl border border-amber-500/30 text-amber-800 dark:text-amber-200 text-xs flex flex-wrap items-center justify-between gap-2">
+            <span><i class="fa-solid fa-circle-info mr-1.5 animate-pulse"></i> Jika layar video menolak koneksi (<i>refused to connect</i>), pilih <b>Server lain</b> di bawah atau buka di tab baru.</span>
             <a id="openNewTabBtn" href="<?= htmlspecialchars($embedUrl ?: '#'); ?>" target="_blank" rel="noopener"
-               class="px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-extrabold hover:bg-amber-400 transition-colors <?= empty($embedUrl) ? 'hidden' : ''; ?>">
+               class="px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 font-extrabold hover:bg-amber-400 hover:scale-105 active:scale-95 transition-all <?= empty($embedUrl) ? 'hidden' : ''; ?>">
                 Buka Tab Baru <i class="fa-solid fa-arrow-up-right-from-square ml-1"></i>
             </a>
         </div>
         <?php endif; ?>
 
         <!-- Pemutar Video Stream Online -->
-        <div class="relative w-full aspect-video bg-black/75 backdrop-blur-md rounded-3xl overflow-hidden border border-white/20 shadow-[0_20px_90px_-15px_rgba(139,92,246,0.45)]">
+        <div class="player-glow-box relative w-full aspect-video bg-black/75 backdrop-blur-md rounded-3xl overflow-hidden border border-white/20 shadow-[0_20px_90px_-15px_rgba(139,92,246,0.45)]">
             <div id="playerLoader" class="hidden absolute inset-0 z-20 bg-black/80 backdrop-blur-sm flex flex-col items-center justify-center text-white gap-3">
                 <i class="fa-solid fa-circle-notch fa-spin text-3xl text-primaryNeon"></i>
-                <p class="text-xs font-semibold text-slate-300">Menghubungkan ke server stream...</p>
+                <p class="text-xs font-semibold text-slate-300 animate-pulse">Menghubungkan ke server stream...</p>
             </div>
 
             <?php if (!empty($embedUrl)): ?>
@@ -683,7 +812,7 @@ if ($uid > 0 && $favTargetId !== '') {
             <?php else: ?>
                 <iframe id="streamIframe" src="" class="hidden w-full h-full border-0 absolute inset-0" allowfullscreen scrolling="no"></iframe>
                 <div id="emptyStreamNotice" class="w-full h-full flex flex-col items-center justify-center text-slate-300 text-sm gap-2 p-6 text-center">
-                    <i class="fa-solid fa-video-slash text-3xl text-slate-500"></i>
+                    <i class="fa-solid fa-video-slash text-3xl text-slate-500 animate-bounce"></i>
                     <p class="font-bold text-slate-200">Stream video tidak tersedia.</p>
                     <p class="text-xs text-slate-400">
                         <?= $isApi ? 'Silakan pilih server cadangan di bawah.' : 'Episode ini belum memiliki link video.'; ?>
@@ -694,7 +823,7 @@ if ($uid > 0 && $favTargetId !== '') {
 
         <!-- Pilihan Server & Resolusi -->
         <?php if ($isApi && !empty($qualities)): ?>
-        <div class="bg-white/60 dark:bg-cardBg/45 backdrop-blur-xl border border-slate-300/80 dark:border-white/20 rounded-3xl p-6 shadow-xl">
+        <div class="watch-panel-anim bg-white/60 dark:bg-cardBg/45 backdrop-blur-xl border border-slate-300/80 dark:border-white/20 hover:border-primaryNeon/40 rounded-3xl p-6 shadow-xl">
             <div class="flex items-center justify-between mb-4">
                 <h3 class="text-sm font-bold text-slate-800 dark:text-slate-100 flex items-center gap-2">
                     <i class="fa-solid fa-server text-primaryNeon"></i> Pilih Server / Resolusi Streaming
@@ -715,7 +844,7 @@ if ($uid > 0 && $favTargetId !== '') {
                             <button type="button"
                                data-server-id="<?= htmlspecialchars($sId); ?>"
                                data-direct-url="<?= htmlspecialchars($directUrl); ?>"
-                               class="server-btn px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer <?= $isActive ? 'bg-emerald-500 text-white border-emerald-400 shadow-md shadow-emerald-500/30' : 'bg-white/50 dark:bg-white/5 text-slate-800 dark:text-slate-200 border-slate-300/80 dark:border-white/15 hover:border-primaryNeon'; ?>">
+                               class="server-btn px-3.5 py-1.5 rounded-xl text-xs font-bold border hover:-translate-y-0.5 hover:scale-105 active:scale-95 transition-all cursor-pointer <?= $isActive ? 'bg-emerald-500 text-white border-emerald-400 shadow-md shadow-emerald-500/30' : 'bg-white/50 dark:bg-white/5 text-slate-800 dark:text-slate-200 border-slate-300/80 dark:border-white/15 hover:border-primaryNeon'; ?>">
                                 <?= htmlspecialchars($srv['title'] ?? 'Mirror'); ?>
                             </button>
                         <?php endforeach; ?>
@@ -726,10 +855,10 @@ if ($uid > 0 && $favTargetId !== '') {
         <?php endif; ?>
 
         <!-- Info & Navigasi Episode -->
-        <div class="bg-white/60 dark:bg-cardBg/45 backdrop-blur-xl border border-slate-300/80 dark:border-white/20 rounded-3xl p-6 sm:p-8 shadow-xl">
+        <div class="watch-panel-anim bg-white/60 dark:bg-cardBg/45 backdrop-blur-xl border border-slate-300/80 dark:border-white/20 hover:border-primaryNeon/40 rounded-3xl p-6 sm:p-8 shadow-xl">
             <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 pb-6 border-b border-slate-300/70 dark:border-white/15">
                 <div>
-                    <span class="px-3 py-1 bg-primaryNeon/25 text-primaryNeon border border-primaryNeon/30 rounded-full text-xs font-bold">Sub Indo</span>
+                    <span class="px-3 py-1 bg-primaryNeon/25 text-primaryNeon border border-primaryNeon/30 rounded-full text-xs font-bold inline-block">Sub Indo</span>
                     <h1 class="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white mt-2"><?= htmlspecialchars($pageTitle); ?></h1>
                 </div>
                 <div class="flex flex-wrap items-center gap-2.5">
@@ -739,20 +868,20 @@ if ($uid > 0 && $favTargetId !== '') {
                             data-title="<?= htmlspecialchars($animeTitleOnly); ?>"
                             data-image="<?= htmlspecialchars($animePoster); ?>"
                             data-score="8.5"
-                            class="px-4 py-2 rounded-xl text-xs font-bold border transition-all flex items-center gap-1.5 cursor-pointer <?= $isFavorited ? 'bg-accentNeon/20 border-accentNeon text-accentNeon' : 'bg-white/50 dark:bg-white/10 border-slate-300/80 dark:border-white/15 text-slate-800 dark:text-slate-100 hover:border-accentNeon hover:text-accentNeon'; ?>">
+                            class="px-4 py-2 rounded-xl text-xs font-bold border hover:scale-105 active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer <?= $isFavorited ? 'bg-accentNeon/20 border-accentNeon text-accentNeon' : 'bg-white/50 dark:bg-white/10 border-slate-300/80 dark:border-white/15 text-slate-800 dark:text-slate-100 hover:border-accentNeon hover:text-accentNeon'; ?>">
                             <i id="favIcon" class="<?= $isFavorited ? 'fa-solid' : 'fa-regular'; ?> fa-heart"></i>
                             <span id="favText"><?= $isFavorited ? 'Difavoritkan' : 'Favorit'; ?></span>
                         </button>
                     <?php endif; ?>
 
                     <?php if ($prevUrl !== ''): ?>
-                        <a href="<?= htmlspecialchars($prevUrl); ?>" class="px-4 py-2 bg-white/50 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/20 text-slate-800 dark:text-slate-100 border border-slate-300/80 dark:border-white/15 rounded-xl text-xs font-bold transition-colors">
-                            <i class="fa-solid fa-chevron-left mr-1"></i> Prev Ep
+                        <a href="<?= htmlspecialchars($prevUrl); ?>" class="group px-4 py-2 bg-white/50 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/20 hover:-translate-x-0.5 active:scale-95 text-slate-800 dark:text-slate-100 border border-slate-300/80 dark:border-white/15 rounded-xl text-xs font-bold transition-all">
+                            <i class="fa-solid fa-chevron-left mr-1 transition-transform group-hover:-translate-x-0.5"></i> Prev Ep
                         </a>
                     <?php endif; ?>
                     <?php if ($nextUrl !== ''): ?>
-                        <a href="<?= htmlspecialchars($nextUrl); ?>" class="px-4 py-2 bg-primaryNeon hover:bg-primaryNeon/85 text-white rounded-xl text-xs font-bold transition-colors shadow-lg shadow-primaryNeon/30">
-                            Next Ep <i class="fa-solid fa-chevron-right ml-1"></i>
+                        <a href="<?= htmlspecialchars($nextUrl); ?>" class="group px-4 py-2 bg-gradient-to-r from-primaryNeon to-accentNeon gradient-btn-anim hover:opacity-95 hover:translate-x-0.5 active:scale-95 text-white rounded-xl text-xs font-bold transition-all shadow-lg shadow-primaryNeon/30">
+                            Next Ep <i class="fa-solid fa-chevron-right ml-1 transition-transform group-hover:translate-x-0.5"></i>
                         </a>
                     <?php endif; ?>
                 </div>
@@ -763,7 +892,7 @@ if ($uid > 0 && $favTargetId !== '') {
                 <?php if (!empty($apiEpisodes)): ?>
                     <h3 class="text-sm font-bold text-slate-800 dark:text-slate-200 mb-3">Pilih Episode Lain:</h3>
                     <div class="grid grid-cols-3 sm:grid-cols-6 gap-2 max-h-56 overflow-y-auto pr-1">
-                        <?php foreach ($apiEpisodes as $epItem): 
+                        <?php foreach ($apiEpisodes as $epIdx => $epItem): 
                             $itemSlug  = $epItem['episodeId'] ?? '';
                             $itemTitle = $epItem['title'] ?? 'Episode';
                             if (preg_match('/Episode\s+\d+/i', $itemTitle, $m)) {
@@ -775,7 +904,8 @@ if ($uid > 0 && $favTargetId !== '') {
                         ?>
                             <a href="watch.php?ep_slug=<?= urlencode($itemSlug); ?>"
                                title="<?= htmlspecialchars($itemTitle); ?>"
-                               class="py-2.5 px-2 text-center rounded-xl text-xs font-bold border transition-all truncate <?= $isCurrent ? 'bg-primaryNeon text-white border-primaryNeon shadow-md shadow-primaryNeon/40' : 'bg-white/50 dark:bg-white/5 text-slate-800 dark:text-slate-200 border-slate-300/80 dark:border-white/15 hover:border-primaryNeon/60'; ?>">
+                               style="transition-delay: <?= min($epIdx * 20, 350); ?>ms;"
+                               class="py-2.5 px-2 text-center rounded-xl text-xs font-bold border hover:-translate-y-0.5 hover:scale-[1.03] active:scale-95 transition-all truncate <?= $isCurrent ? 'bg-gradient-to-r from-primaryNeon to-accentNeon gradient-btn-anim text-white border-primaryNeon shadow-md shadow-primaryNeon/40' : 'bg-white/50 dark:bg-white/5 text-slate-800 dark:text-slate-200 border-slate-300/80 dark:border-white/15 hover:border-primaryNeon/60'; ?>">
                                 <?= htmlspecialchars($shortLabel); ?>
                             </a>
                         <?php endforeach; ?>
@@ -789,7 +919,7 @@ if ($uid > 0 && $favTargetId !== '') {
                         $is_active   = ($i === $ep);
                     ?>
                         <?php if ($is_uploaded): ?>
-                            <a href="watch.php?id=<?= $id; ?>&ep=<?= $i; ?>" class="py-2.5 text-center rounded-xl text-xs font-bold border transition-all <?= $is_active ? 'bg-primaryNeon text-white border-primaryNeon shadow-md shadow-primaryNeon/40' : 'bg-white/50 dark:bg-white/5 text-slate-800 dark:text-slate-200 border-slate-300/80 dark:border-white/15 hover:border-primaryNeon/60'; ?>">
+                            <a href="watch.php?id=<?= $id; ?>&ep=<?= $i; ?>" class="py-2.5 text-center rounded-xl text-xs font-bold border hover:-translate-y-0.5 hover:scale-105 active:scale-95 transition-all <?= $is_active ? 'bg-gradient-to-r from-primaryNeon to-accentNeon gradient-btn-anim text-white border-primaryNeon shadow-md shadow-primaryNeon/40' : 'bg-white/50 dark:bg-white/5 text-slate-800 dark:text-slate-200 border-slate-300/80 dark:border-white/15 hover:border-primaryNeon/60'; ?>">
                                 <?= $i; ?>
                             </a>
                         <?php else: ?>
@@ -804,9 +934,9 @@ if ($uid > 0 && $favTargetId !== '') {
 
         <!-- Link Download -->
         <?php if ($isApi && !empty($downloads)): ?>
-        <div class="bg-white/60 dark:bg-cardBg/45 backdrop-blur-xl border border-slate-300/80 dark:border-white/20 rounded-3xl p-6 shadow-xl">
+        <div class="watch-panel-anim bg-white/60 dark:bg-cardBg/45 backdrop-blur-xl border border-slate-300/80 dark:border-white/20 hover:border-accentNeon/40 rounded-3xl p-6 shadow-xl">
             <h3 class="text-sm font-bold text-slate-800 dark:text-slate-100 mb-4 flex items-center gap-2">
-                <i class="fa-solid fa-download text-accentNeon"></i> Link Download Episode
+                <i class="fa-solid fa-download text-accentNeon animate-bounce"></i> Link Download Episode
             </h3>
             <div class="space-y-2.5">
                 <?php foreach ($downloads as $dl): ?>
@@ -816,7 +946,7 @@ if ($uid > 0 && $favTargetId !== '') {
                         </span>
                         <?php foreach ($dl['urls'] ?? [] as $u): ?>
                             <a href="<?= htmlspecialchars($u['url'] ?? '#'); ?>" target="_blank" rel="noopener"
-                               class="px-3 py-1.5 rounded-xl bg-white/50 dark:bg-white/5 hover:border-accentNeon border border-slate-300/80 dark:border-white/15 text-xs font-semibold transition-colors">
+                               class="px-3 py-1.5 rounded-xl bg-white/50 dark:bg-white/5 hover:border-accentNeon hover:-translate-y-0.5 hover:scale-105 active:scale-95 border border-slate-300/80 dark:border-white/15 text-xs font-semibold transition-all">
                                 <?= htmlspecialchars($u['title'] ?? 'Download'); ?>
                             </a>
                         <?php endforeach; ?>
@@ -827,7 +957,7 @@ if ($uid > 0 && $favTargetId !== '') {
         <?php endif; ?>
 
         <!-- ==================== DISKUSI / KOMENTAR EPISODE ==================== -->
-        <section id="episode-comments" class="bg-white/60 dark:bg-cardBg/45 backdrop-blur-xl border border-slate-300/80 dark:border-white/20 rounded-3xl p-6 shadow-xl">
+        <section id="episode-comments" class="watch-panel-anim bg-white/60 dark:bg-cardBg/45 backdrop-blur-xl border border-slate-300/80 dark:border-white/20 hover:border-primaryNeon/40 rounded-3xl p-6 shadow-xl">
             <div class="flex items-center justify-between gap-3 mb-5 pb-3.5 border-b border-slate-300/70 dark:border-white/15">
                 <h3 class="text-sm sm:text-base font-extrabold text-slate-800 dark:text-slate-100 flex items-center gap-2.5">
                     <span class="w-8 h-8 rounded-xl bg-primaryNeon/20 text-primaryNeon flex items-center justify-center text-xs">
@@ -844,14 +974,14 @@ if ($uid > 0 && $favTargetId !== '') {
             <?php if ($uid > 0): ?>
                 <form method="POST" action="#episode-comments" class="mb-6 space-y-2.5">
                     <?php if ($commentError !== ''): ?>
-                        <p class="text-xs font-bold text-rose-400"><?= htmlspecialchars($commentError); ?></p>
+                        <p class="text-xs font-bold text-rose-400 animate-pulse"><?= htmlspecialchars($commentError); ?></p>
                     <?php endif; ?>
                     <textarea name="comment_text" rows="2" maxlength="600" required
                               placeholder="Tulis komentar kamu tentang episode ini..."
-                              class="w-full rounded-2xl bg-white/70 dark:bg-slate-900/80 border border-slate-300 dark:border-slate-700 p-3 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-primaryNeon"></textarea>
+                              class="w-full rounded-2xl bg-white/70 dark:bg-slate-900/80 border border-slate-300 dark:border-slate-700 p-3 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-primaryNeon focus:ring-2 focus:ring-primaryNeon/25 transition-all"></textarea>
                     <div class="flex justify-end">
                         <button type="submit" name="submit_comment" value="1"
-                                class="px-4 py-2 rounded-xl bg-gradient-to-r from-primaryNeon to-accentNeon hover:opacity-90 text-white text-xs font-extrabold shadow-md shadow-primaryNeon/25 cursor-pointer transition-all">
+                                class="px-4 py-2 rounded-xl bg-gradient-to-r from-primaryNeon to-accentNeon gradient-btn-anim hover:opacity-95 hover:scale-105 active:scale-95 text-white text-xs font-extrabold shadow-md shadow-primaryNeon/25 cursor-pointer transition-all">
                             <i class="fa-solid fa-paper-plane mr-1"></i> Kirim Komentar
                         </button>
                     </div>
@@ -859,14 +989,14 @@ if ($uid > 0 && $favTargetId !== '') {
             <?php else: ?>
                 <div class="mb-6 p-3.5 rounded-2xl bg-slate-900/5 dark:bg-white/[0.03] border border-slate-300/80 dark:border-white/15 text-xs text-slate-600 dark:text-slate-300 flex items-center justify-between gap-2 flex-wrap">
                     <span>Login dulu untuk mengirim komentar di episode ini.</span>
-                    <a href="login.php" class="px-3.5 py-1.5 rounded-xl bg-primaryNeon text-white font-bold">Login</a>
+                    <a href="login.php" class="px-3.5 py-1.5 rounded-xl bg-primaryNeon hover:scale-105 active:scale-95 text-white font-bold transition-transform">Login</a>
                 </div>
             <?php endif; ?>
 
             <!-- Daftar Komentar -->
             <?php if (!empty($episodeComments)): ?>
                 <div class="space-y-4 max-h-[480px] overflow-y-auto pr-1">
-                    <?php foreach ($episodeComments as $cmt): 
+                    <?php foreach ($episodeComments as $cmtIdx => $cmt): 
                         if (!is_array($cmt)) continue;
                         $author      = $cmt['author'] ?? $cmt['username'] ?? $cmt['user']['name'] ?? 'Penonton';
                         $avatar      = $cmt['avatar'] ?? $cmt['user']['avatar'] ?? '';
@@ -877,18 +1007,18 @@ if ($uid > 0 && $favTargetId !== '') {
                         $replies     = $cmt['replies'] ?? [];
                         if (trim((string)$message) === '') continue;
                     ?>
-                        <div class="p-4 rounded-2xl bg-white/60 dark:bg-white/[0.04] border border-slate-300/70 dark:border-white/15">
+                        <div style="animation-delay: <?= min($cmtIdx * 60, 480); ?>ms;" class="comment-card-anim p-4 rounded-2xl bg-white/60 dark:bg-white/[0.04] hover:bg-white/80 dark:hover:bg-white/[0.07] border border-slate-300/70 dark:border-white/15 hover:border-primaryNeon/40 transition-all">
                             <div class="flex items-start gap-3">
                                 <?php if (!empty($avatar)): ?>
                                     <img src="<?= htmlspecialchars($avatar); ?>"
                                          alt="<?= htmlspecialchars($author); ?>"
                                          onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';"
-                                         class="w-9 h-9 rounded-full object-cover flex-shrink-0 <?= htmlspecialchars($borderClass); ?>">
+                                         class="w-9 h-9 rounded-full object-cover flex-shrink-0 transition-transform hover:scale-110 <?= htmlspecialchars($borderClass); ?>">
                                     <div style="display:none;" class="w-9 h-9 rounded-full bg-gradient-to-br from-primaryNeon to-accentNeon text-white font-extrabold text-xs items-center justify-center flex-shrink-0 uppercase <?= htmlspecialchars($borderClass); ?>">
                                         <?= htmlspecialchars(mb_substr($author, 0, 1)); ?>
                                     </div>
                                 <?php else: ?>
-                                    <div class="w-9 h-9 rounded-full bg-gradient-to-br from-primaryNeon to-accentNeon text-white font-extrabold text-xs flex items-center justify-center flex-shrink-0 uppercase <?= htmlspecialchars($borderClass); ?>">
+                                    <div class="w-9 h-9 rounded-full bg-gradient-to-br from-primaryNeon to-accentNeon text-white font-extrabold text-xs flex items-center justify-center flex-shrink-0 uppercase transition-transform hover:scale-110 <?= htmlspecialchars($borderClass); ?>">
                                         <?= htmlspecialchars(mb_substr($author, 0, 1)); ?>
                                     </div>
                                 <?php endif; ?>
@@ -946,7 +1076,7 @@ if ($uid > 0 && $favTargetId !== '') {
                 </div>
             <?php else: ?>
                 <div class="text-center py-8 text-xs text-slate-500 dark:text-slate-400">
-                    <i class="fa-regular fa-comment-dots text-2xl mb-2 block opacity-60"></i>
+                    <i class="fa-regular fa-comment-dots text-2xl mb-2 block opacity-60 animate-bounce"></i>
                     Belum ada komentar diskusi untuk episode ini.
                 </div>
             <?php endif; ?>
@@ -957,7 +1087,7 @@ if ($uid > 0 && $favTargetId !== '') {
     <!-- Notifikasi +25 EXP saat halaman dibuka -->
     <?php if ($xpAddedInfo): ?>
     <div id="xpToast" class="fixed bottom-6 right-6 z-50 bg-white/80 dark:bg-slate-900/80 backdrop-blur-xl border border-primaryNeon text-slate-900 dark:text-white px-5 py-3.5 rounded-2xl shadow-2xl flex items-center gap-3 transition-all duration-500">
-        <div class="w-8 h-8 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center flex-shrink-0">
+        <div class="w-8 h-8 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center flex-shrink-0 animate-pulse">
             <i class="fa-solid fa-bolt"></i>
         </div>
         <div class="text-xs">
@@ -968,6 +1098,50 @@ if ($uid > 0 && $favTargetId !== '') {
     <?php endif; ?>
 
     <script>
+        // ==================== SCROLL PROGRESS, SPARKS & PANEL REVEAL ====================
+        document.addEventListener('DOMContentLoaded', () => {
+            const progressBar = document.getElementById('scrollProgressBar');
+            window.addEventListener('scroll', () => {
+                if (!progressBar) return;
+                const docHeight = document.documentElement.scrollHeight - window.innerHeight;
+                const scrolled = docHeight > 0 ? (window.scrollY / docHeight) * 100 : 0;
+                progressBar.style.width = scrolled + '%';
+            }, { passive: true });
+
+            const particleContainer = document.getElementById('ambientParticles');
+            if (particleContainer && window.innerWidth >= 640) {
+                const colors = ['rgba(139,92,246,0.55)', 'rgba(236,72,153,0.55)', 'rgba(56,189,248,0.45)', 'rgba(251,191,36,0.45)'];
+                for (let i = 0; i < 14; i++) {
+                    const dot = document.createElement('span');
+                    const size = Math.floor(Math.random() * 5) + 3;
+                    dot.className = 'spark-dot';
+                    dot.style.width = size + 'px';
+                    dot.style.height = size + 'px';
+                    dot.style.left = (Math.random() * 100) + '%';
+                    dot.style.background = colors[i % colors.length];
+                    dot.style.boxShadow = `0 0 ${size * 3}px ${colors[i % colors.length]}`;
+                    dot.style.animationDuration = (Math.random() * 12 + 12) + 's';
+                    dot.style.animationDelay = '-' + (Math.random() * 15) + 's';
+                    particleContainer.appendChild(dot);
+                }
+            }
+
+            const panels = document.querySelectorAll('.watch-panel-anim');
+            if ('IntersectionObserver' in window) {
+                const observer = new IntersectionObserver((entries, obs) => {
+                    entries.forEach((entry, i) => {
+                        if (entry.isIntersecting) {
+                            setTimeout(() => entry.target.classList.add('is-visible'), i * 70);
+                            obs.unobserve(entry.target);
+                        }
+                    });
+                }, { threshold: 0.06, rootMargin: '0px 0px -20px 0px' });
+                panels.forEach(el => observer.observe(el));
+            } else {
+                panels.forEach(el => el.classList.add('is-visible'));
+            }
+        });
+
         // 1. Toggle Dark / Light Mode
         const themeToggleBtn = document.getElementById('themeToggleBtn');
         const themeIcon = document.getElementById('themeIcon');
@@ -984,6 +1158,9 @@ if ($uid > 0 && $favTargetId !== '') {
             htmlEl.classList.toggle('dark');
             localStorage.setItem('theme', htmlEl.classList.contains('dark') ? 'dark' : 'light');
             updateThemeIcon();
+            themeIcon.classList.remove('theme-spin');
+            void themeIcon.offsetWidth;
+            themeIcon.classList.add('theme-spin');
         });
 
         // 2. Hilangkan notifikasi +25 EXP otomatis setelah 4 detik
@@ -1003,8 +1180,8 @@ if ($uid > 0 && $favTargetId !== '') {
         const openNewTabBtn    = document.getElementById('openNewTabBtn');
         const serverStatusText = document.getElementById('serverStatusText');
 
-        const activeBtnClass   = 'server-btn px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer bg-emerald-500 text-white border-emerald-400 shadow-md shadow-emerald-500/30';
-        const inactiveBtnClass = 'server-btn px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer bg-white/50 dark:bg-white/5 text-slate-800 dark:text-slate-200 border-slate-300/80 dark:border-white/15 hover:border-primaryNeon';
+        const activeBtnClass   = 'server-btn px-3.5 py-1.5 rounded-xl text-xs font-bold border hover:-translate-y-0.5 hover:scale-105 active:scale-95 transition-all cursor-pointer bg-emerald-500 text-white border-emerald-400 shadow-md shadow-emerald-500/30';
+        const inactiveBtnClass = 'server-btn px-3.5 py-1.5 rounded-xl text-xs font-bold border hover:-translate-y-0.5 hover:scale-105 active:scale-95 transition-all cursor-pointer bg-white/50 dark:bg-white/5 text-slate-800 dark:text-slate-200 border-slate-300/80 dark:border-white/15 hover:border-primaryNeon';
 
         function applyStreamUrl(url, labelText) {
             if (emptyNotice) emptyNotice.classList.add('hidden');
@@ -1082,11 +1259,11 @@ if ($uid > 0 && $favTargetId !== '') {
                     return;
                 }
                 if (data.status === 'added') {
-                    btn.className = 'px-4 py-2 rounded-xl text-xs font-bold border transition-all flex items-center gap-1.5 cursor-pointer bg-accentNeon/20 border-accentNeon text-accentNeon';
-                    icon.className = 'fa-solid fa-heart';
+                    btn.className = 'px-4 py-2 rounded-xl text-xs font-bold border hover:scale-105 active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer bg-accentNeon/20 border-accentNeon text-accentNeon';
+                    icon.className = 'fa-solid fa-heart heart-burst-anim';
                     text.textContent = 'Difavoritkan';
                 } else if (data.status === 'removed') {
-                    btn.className = 'px-4 py-2 rounded-xl text-xs font-bold border transition-all flex items-center gap-1.5 cursor-pointer bg-white/50 dark:bg-white/10 border-slate-300/80 dark:border-white/15 text-slate-800 dark:text-slate-100 hover:border-accentNeon hover:text-accentNeon';
+                    btn.className = 'px-4 py-2 rounded-xl text-xs font-bold border hover:scale-105 active:scale-95 transition-all flex items-center gap-1.5 cursor-pointer bg-white/50 dark:bg-white/10 border-slate-300/80 dark:border-white/15 text-slate-800 dark:text-slate-100 hover:border-accentNeon hover:text-accentNeon';
                     icon.className = 'fa-regular fa-heart';
                     text.textContent = 'Favorit';
                 }
