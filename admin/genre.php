@@ -1,5 +1,5 @@
 <?php
-session_start();
+require_once dirname(__DIR__) . '/session_config.php';
 // Sesuaikan path file koneksi/funtion berdasarkan posisi folder admin
 require '../funtion.php'; 
 

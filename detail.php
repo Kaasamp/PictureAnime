@@ -1,12 +1,20 @@
 <?php
-session_start();
+require_once __DIR__ . '/session_config.php';
 require_once 'funtion.php';
 
 if (!isset($conn) || !$conn) {
-    $conn = mysqli_connect("localhost", "root", "", "db_picteranime");
+    $conn = mysqli_connect(
+        "localhost",
+        "root",
+        "",
+        "db_picteranime"
+    );
+
     if (!$conn) {
         die("Koneksi database gagal: " . mysqli_connect_error());
     }
+
+    mysqli_set_charset($conn, "utf8mb4");
 }
 
 $baseApi       = "https://www.sankavollerei.web.id";
@@ -193,7 +201,7 @@ function tryFetchBySlugsParallel($baseApi, array $candSlugs, &$trace = null, $is
     $urlMap = [];
     foreach ($candSlugs as $candSlug) {
         $enc = rawurlencode($candSlug);
-        $urlMap["anime:{$candSlug}"]     = "{$baseApi}/anime/anime/{$enc}";
+        $urlMap["anime:{$candSlug}"]      = "{$baseApi}/anime/anime/{$enc}";
         $urlMap["animekompi:{$candSlug}"] = "{$baseApi}/anime/animekompi/anime/{$enc}";
         $urlMap["alqanime:{$candSlug}"]   = "{$baseApi}/anime/alqanime/detail/{$enc}";
     }
@@ -353,25 +361,26 @@ function fetchDetailApi($slug) {
     if (!is_dir($cacheDir)) @mkdir($cacheDir, 0755, true);
 
     $cacheFile = $cacheDir . '/' . md5('v9_' . $slug) . '.json';
+    $oldStale  = null;
+
     if (!$isDebugDetail && file_exists($cacheFile)) {
         $age = time() - filemtime($cacheFile);
         $cached = json_decode(file_get_contents($cacheFile), true);
-        if (is_array($cached) && !empty($cached['title']) && $age < 1800) {
-            return $cached;
+        if (is_array($cached) && !empty($cached['title'])) {
+            if ($age < 1800) return $cached;
+            $oldStale = $cached;
         }
-        if (is_array($cached) && !empty($cached['_empty_miss']) && $age < 300) {
+        if (is_array($cached) && !empty($cached['_empty_miss']) && $age < 120) {
             return [];
         }
     }
 
-    // 1. Cek paralel beberapa endpoint & varian slug sekaligus
     $data = tryFetchBySlugsParallel($baseApi, buildSlugVariants($slug), $debugTrace, $isDebugDetail);
     if (!empty($data)) {
         @file_put_contents($cacheFile, json_encode($data), LOCK_EX);
         return $data;
     }
 
-    // 2. Cari slug lewat endpoint search
     $resolvedSlug = resolveSlugViaSearch($baseApi, slugToQuery($slug), $slug, $debugTrace, $isDebugDetail);
     if ($resolvedSlug !== '') {
         $resolvedData = tryFetchBySlugsParallel($baseApi, [$resolvedSlug], $debugTrace, $isDebugDetail);
@@ -381,7 +390,6 @@ function fetchDetailApi($slug) {
         }
     }
 
-    // 3. Fallback ke jadwal / movie
     $schedItem = matchItemBySlugOrTitle(getCachedScheduleItems($baseApi, $cacheDir), $slug);
     if (!empty($schedItem)) {
         $data = normalizeDetailPayload($schedItem);
@@ -397,6 +405,10 @@ function fetchDetailApi($slug) {
         $data['episodeList'] = extractEpisodesFromData($data);
         @file_put_contents($cacheFile, json_encode($data), LOCK_EX);
         return $data;
+    }
+
+    if ($oldStale !== null) {
+        return $oldStale;
     }
 
     @file_put_contents($cacheFile, json_encode(['_empty_miss' => 1]), LOCK_EX);
@@ -455,7 +467,7 @@ if ($isApi) {
             'slug'      => $slug,
             'title'     => $apiData['title'] ?? 'Anime Tidak Ditemukan',
             'synopsis'  => $rawSynopsis ?: 'Belum ada sinopsis untuk anime ini.',
-            'image_url' => $apiData['poster'] ?? $apiData['image'] ?? $apiData['thumbnail'] ?? 'https://placehold.co/300x400/131b2e/ffffff?text=Not+Found',
+            'image_url' => $apiData['poster'] ?? $apiData['image'] ?? $apiData['thumbnail'] ?? 'https://placehold.co/300x400/131b2e/8b5cf6?text=PicterAnime',
             'score'     => !empty($apiData['score']) ? $apiData['score'] : 'N/A',
             'type'      => $apiData['type'] ?? 'TV Series',
             'status'    => $apiData['status'] ?? 'Sub Indo'
@@ -495,7 +507,7 @@ if (!$anime) {
         'id'        => 0,
         'title'     => 'Anime Tidak Ditemukan',
         'synopsis'  => 'Maaf, data anime tidak ditemukan atau server API sedang sibuk. Silakan muat ulang halaman.',
-        'image_url' => 'https://placehold.co/300x400/131b2e/ffffff?text=Not+Found',
+        'image_url' => 'https://placehold.co/300x400/131b2e/8b5cf6?text=Not+Found',
         'score'     => '0.0',
         'type'      => 'TV Series',
         'status'    => 'Sub Indo'
@@ -513,7 +525,6 @@ if (isset($_GET['action']) && $_GET['action'] === 'play') {
         $epSlug = trim($_GET['ep_slug']);
         header("Location: watch.php?ep_slug=" . urlencode($epSlug));
         exit;
-
     } elseif (!$isApi && $id > 0 && isset($_GET['ep'])) {
         $target_ep = max(1, intval($_GET['ep']));
         header("Location: watch.php?id={$id}&ep={$target_ep}");
@@ -532,13 +543,37 @@ if ($user_id > 0 && $favTargetId !== '') {
         $cekFav->close();
     }
 }
+
+// Tentukan link tombol "Mulai Nonton" untuk dipakai di desktop & mobile bottom bar
+$primaryWatchHref = '';
+$primaryWatchExternal = false;
+$primaryWatchLabel = 'Mulai Nonton';
+
+if ($isApi && !empty($api_episodes)) {
+    $firstEp = $api_episodes[0];
+    $firstEpSlug = $firstEp['episodeId'] ?? '';
+    $firstStream = $firstEp['streamUrl'] ?? '';
+    if ($firstStream !== '' && filter_var($firstStream, FILTER_VALIDATE_URL)) {
+        $primaryWatchHref = $firstStream;
+        $primaryWatchExternal = true;
+    } elseif ($firstEpSlug !== '') {
+        $primaryWatchHref = 'watch.php?ep_slug=' . urlencode($firstEpSlug);
+    }
+} elseif (!$isApi && !empty($uploaded_episodes)) {
+    $primaryWatchHref = 'watch.php?id=' . intval($anime['id']) . '&ep=' . intval($uploaded_episodes[0]);
+    $primaryWatchLabel = 'Mulai Nonton (Ep ' . intval($uploaded_episodes[0]) . ')';
+}
 ?>
 <!DOCTYPE html>
 <html lang="id" class="dark">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title><?= htmlspecialchars($anime['title']); ?> - Picter Anime</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
+    <meta name="theme-color" content="#0b0f19">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <title><?= htmlspecialchars($anime['title']); ?> - PicterAnime</title>
     <script>
         document.documentElement.classList.toggle('dark', localStorage.getItem('theme') !== 'light');
     </script>
@@ -552,7 +587,7 @@ if ($user_id > 0 && $favTargetId !== '') {
                         darkBg: '#0b0f19',
                         cardBg: '#131b2e',
                         primaryNeon: '#8b5cf6',
-                        accentNeon: '#ec4899',
+                        accentNeon: '#8b5cf6',
                     }
                 }
             }
@@ -561,18 +596,112 @@ if ($user_id > 0 && $favTargetId !== '') {
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
     <style>
-        body { font-family: 'Inter', sans-serif; overflow-x: hidden; }
+        html { scroll-behavior: smooth; -webkit-tap-highlight-color: transparent; }
+        body {
+            font-family: 'Inter', sans-serif;
+            overflow-x: hidden;
+            overscroll-behavior-y: contain;
+            touch-action: manipulation;
+        }
+        button, a { -webkit-tap-highlight-color: transparent; user-select: none; }
         ::-webkit-scrollbar { width: 8px; }
         ::-webkit-scrollbar-track { background: #0b0f19; }
         ::-webkit-scrollbar-thumb { background: #1f293d; border-radius: 4px; }
 
-        /* ==================== ULTRA SMOOTH WA-STYLE ANIMATION SUITE ==================== */
+        /* ==================== PURE CSS INSTANT LOADER & CURTAIN ==================== */
+        #pageLoader {
+            position: fixed;
+            inset: 0;
+            z-index: 9999;
+            background: #0b0f19;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            transition: opacity 0.35s ease, visibility 0.35s ease;
+        }
+        #pageLoader.loader-done {
+            opacity: 0;
+            visibility: hidden;
+            pointer-events: none;
+        }
+        #pageTransitionCurtain {
+            position: fixed;
+            inset: 0;
+            z-index: 9998;
+            background: linear-gradient(180deg, #0b0f19 0%, #17122b 100%);
+            border-bottom: 2px solid #8b5cf6;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            transform-origin: top;
+            transform: scaleY(0);
+            pointer-events: none;
+            transition: transform 0.36s cubic-bezier(0.77, 0, 0.175, 1);
+        }
+        #pageTransitionCurtain.is-entering {
+            transform-origin: bottom;
+            transform: scaleY(1);
+        }
+        .pure-ring-wrap {
+            position: relative;
+            width: 72px;
+            height: 72px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin-bottom: 16px;
+        }
+        .pure-ring-outer {
+            position: absolute;
+            inset: 0;
+            border-radius: 50%;
+            border: 3px solid rgba(139, 92, 246, 0.18);
+            border-top-color: #8b5cf6;
+            animation: pureSpin 0.85s linear infinite;
+        }
+        .pure-ring-inner {
+            position: absolute;
+            inset: 10px;
+            border-radius: 50%;
+            border: 3px solid transparent;
+            border-bottom-color: #a78bfa;
+            animation: pureSpin 1.2s linear infinite reverse;
+        }
+        .pure-play-core {
+            width: 34px;
+            height: 34px;
+            border-radius: 50%;
+            background: #8b5cf6;
+            box-shadow: 0 0 20px rgba(139, 92, 246, 0.65);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .pure-play-triangle {
+            width: 0;
+            height: 0;
+            margin-left: 3px;
+            border-top: 6px solid transparent;
+            border-bottom: 6px solid transparent;
+            border-left: 10px solid #ffffff;
+        }
+        @keyframes pureSpin { to { transform: rotate(360deg); } }
+        @keyframes loaderBar {
+            0% { width: 0%; transform: translateX(-20%); }
+            50% { width: 75%; }
+            100% { width: 100%; transform: translateX(0%); }
+        }
+        .animate-loader-bar { animation: loaderBar 1.2s ease-in-out infinite; }
+
+        /* ==================== ANIMASI UI ==================== */
         @keyframes navDrop {
             0% { opacity: 0; transform: translateY(-100%); }
             100% { opacity: 1; transform: translateY(0); }
         }
         @keyframes cardEntrance {
-            0% { opacity: 0; transform: translateY(28px) scale(0.97); }
+            0% { opacity: 0; transform: translateY(24px) scale(0.98); }
             100% { opacity: 1; transform: translateY(0) scale(1); }
         }
         @keyframes posterFloat {
@@ -583,16 +712,6 @@ if ($user_id > 0 && $favTargetId !== '') {
             0% { transform: translateX(-160%) skewX(-22deg); opacity: 0; }
             25% { opacity: 1; }
             100% { transform: translateX(280%) skewX(-22deg); opacity: 0; }
-        }
-        @keyframes btnShimmer {
-            0% { background-position: 0% 50%; }
-            50% { background-position: 100% 50%; }
-            100% { background-position: 0% 50%; }
-        }
-        @keyframes textGradientFlow {
-            0% { background-position: 0% 50%; }
-            50% { background-position: 100% 50%; }
-            100% { background-position: 0% 50%; }
         }
         @keyframes heartBurst {
             0% { transform: scale(1); }
@@ -623,8 +742,12 @@ if ($user_id > 0 && $favTargetId !== '') {
             50% { transform: rotate(180deg) scale(1.22); }
             100% { transform: rotate(360deg) scale(1); }
         }
+        @keyframes modalPopIn {
+            0% { opacity: 0; transform: scale(0.88) translateY(18px); }
+            65% { opacity: 1; transform: scale(1.02) translateY(-2px); }
+            100% { opacity: 1; transform: scale(1) translateY(0); }
+        }
 
-        /* Top Scroll Progress Bar */
         #scrollProgressBar {
             position: fixed;
             top: 0;
@@ -632,20 +755,23 @@ if ($user_id > 0 && $favTargetId !== '') {
             height: 3px;
             width: 0%;
             z-index: 999;
-            background: linear-gradient(90deg, #8b5cf6, #ec4899, #38bdf8, #8b5cf6);
-            background-size: 300% 100%;
-            animation: textGradientFlow 4s linear infinite;
-            box-shadow: 0 0 12px rgba(139, 92, 246, 0.7);
+            background: #8b5cf6;
+            box-shadow: 0 0 12px rgba(139, 92, 246, 0.75);
             pointer-events: none;
             transition: width 0.08s linear;
         }
 
         header {
             animation: navDrop 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
+            transition: box-shadow 0.35s ease, border-color 0.35s ease;
+        }
+        header.header-scrolled {
+            box-shadow: 0 10px 30px -10px rgba(139, 92, 246, 0.25);
+            border-bottom-color: rgba(139, 92, 246, 0.35) !important;
         }
 
         .detail-card-anim {
-            animation: cardEntrance 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
+            animation: cardEntrance 0.65s cubic-bezier(0.22, 1, 0.36, 1) both;
         }
 
         .poster-3d-box {
@@ -655,62 +781,36 @@ if ($user_id > 0 && $favTargetId !== '') {
             will-change: transform;
             animation: posterFloat 5.5s ease-in-out infinite;
         }
-        .poster-3d-box::before {
-            content: '';
-            position: absolute;
-            top: 0;
-            left: 0;
-            width: 50%;
-            height: 100%;
-            background: linear-gradient(
-                to right,
-                rgba(255, 255, 255, 0) 0%,
-                rgba(255, 255, 255, 0.25) 50%,
-                rgba(255, 255, 255, 0) 100%
-            );
-            transform: translateX(-160%) skewX(-22deg);
-            z-index: 20;
-            pointer-events: none;
-        }
-        .poster-3d-box:hover::before {
-            animation: shineSweep 0.9s cubic-bezier(0.22, 1, 0.36, 1);
-        }
-
-        .gradient-btn-anim {
-            background-size: 220% 220%;
-            animation: btnShimmer 3.8s ease infinite;
+        @media (hover: hover) and (pointer: fine) {
+            .poster-3d-box::before {
+                content: '';
+                position: absolute;
+                top: 0;
+                left: 0;
+                width: 50%;
+                height: 100%;
+                background: linear-gradient(
+                    to right,
+                    rgba(255, 255, 255, 0) 0%,
+                    rgba(255, 255, 255, 0.25) 50%,
+                    rgba(255, 255, 255, 0) 100%
+                );
+                transform: translateX(-160%) skewX(-22deg);
+                z-index: 20;
+                pointer-events: none;
+            }
+            .poster-3d-box:hover::before {
+                animation: shineSweep 0.9s cubic-bezier(0.22, 1, 0.36, 1);
+            }
         }
 
-        .title-gradient-flow {
-            background: linear-gradient(90deg, currentColor, #8b5cf6, #ec4899, currentColor);
-            background-size: 250% auto;
-            -webkit-background-clip: text;
-            background-clip: text;
-            animation: textGradientFlow 6s ease infinite;
-        }
-
-        .heart-burst-anim {
-            animation: heartBurst 0.55s cubic-bezier(0.34, 1.56, 0.64, 1) both;
-        }
-
-        .ep-item-anim {
-            opacity: 0;
-            animation: epReveal 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
-        }
-
+        .heart-burst-anim { animation: heartBurst 0.55s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
+        .ep-item-anim { opacity: 0; animation: epReveal 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+        #loginPromptModal:not(.hidden) > div { animation: modalPopIn 0.35s cubic-bezier(0.34, 1.56, 0.64, 1) both; }
         .bg-orb-1 { animation: orbDrift1 15s ease-in-out infinite; }
         .bg-orb-2 { animation: orbDrift2 19s ease-in-out infinite; }
-
-        .spark-dot {
-            position: absolute;
-            border-radius: 9999px;
-            pointer-events: none;
-            animation: sparkFloat linear infinite;
-        }
-
-        .theme-spin {
-            animation: themeSpin 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
-        }
+        .spark-dot { position: absolute; border-radius: 9999px; pointer-events: none; animation: sparkFloat linear infinite; }
+        .theme-spin { animation: themeSpin 0.5s cubic-bezier(0.34, 1.56, 0.64, 1); }
 
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after {
@@ -719,109 +819,194 @@ if ($user_id > 0 && $favTargetId !== '') {
                 transition-duration: 0.01ms !important;
             }
         }
+
+        /* ==================== ANDROID APK NATIVE MOBILE UI ==================== */
+        @media (max-width: 767px) {
+            body {
+                padding-top: env(safe-area-inset-top, 0px);
+                padding-bottom: calc(82px + env(safe-area-inset-bottom, 0px));
+            }
+            header {
+                position: sticky;
+                top: 0;
+                z-index: 100;
+                background: rgba(11, 15, 25, 0.94) !important;
+                border-bottom: 1px solid rgba(148, 163, 184, 0.14) !important;
+                backdrop-filter: blur(20px);
+                -webkit-backdrop-filter: blur(20px);
+            }
+            header > div {
+                height: 58px !important;
+                padding-left: 12px !important;
+                padding-right: 12px !important;
+            }
+            #posterTiltCard {
+                animation: none !important;
+                transform: none !important;
+            }
+            #ambientParticles { display: none !important; }
+            #scrollProgressBar { height: 2px !important; }
+        }
     </style>
 </head>
-<body class="bg-slate-50 text-slate-900 dark:bg-darkBg dark:text-slate-100 min-h-screen selection:bg-primaryNeon selection:text-white transition-colors duration-300 relative">
+<body class="bg-slate-50 text-slate-900 dark:bg-darkBg dark:text-slate-100 min-h-screen selection:bg-[#8b5cf6] selection:text-white transition-colors duration-300 relative">
+
+    <!-- ==================== 1. SMOOTH PAGE TRANSITION CURTAIN ==================== -->
+    <div id="pageTransitionCurtain" aria-hidden="true">
+        <div class="pure-ring-wrap">
+            <div class="pure-ring-outer"></div>
+            <div class="pure-ring-inner"></div>
+            <div class="pure-play-core">
+                <div class="pure-play-triangle"></div>
+            </div>
+        </div>
+        <span style="color:#f8fafc;font-size:12px;font-weight:800;letter-spacing:2px;text-transform:uppercase;">
+            Memuat <span style="color:#8b5cf6;">Halaman...</span>
+        </span>
+    </div>
+
+    <!-- ==================== 2. PURE CSS INSTANT PAGE LOADER ==================== -->
+    <div id="pageLoader">
+        <div class="pure-ring-wrap">
+            <div class="pure-ring-outer"></div>
+            <div class="pure-ring-inner"></div>
+            <div class="pure-play-core">
+                <div class="pure-play-triangle"></div>
+            </div>
+        </div>
+        <p style="color:#f8fafc;font-size:13px;font-weight:800;letter-spacing:2px;text-transform:uppercase;margin-bottom:10px;">
+            Picter <span style="color:#8b5cf6;">Anime</span>
+        </p>
+        <div style="width:150px;height:4px;background:#1e293b;border-radius:999px;overflow:hidden;">
+            <div class="animate-loader-bar" style="height:100%;background:#8b5cf6;border-radius:999px;"></div>
+        </div>
+    </div>
 
     <!-- ==================== TOP SCROLL PROGRESS BAR ==================== -->
     <div id="scrollProgressBar" aria-hidden="true"></div>
 
     <!-- ==================== AMBIENT BACKGROUND ORBS & SPARKS ==================== -->
     <div id="ambientParticles" class="fixed inset-0 pointer-events-none overflow-hidden z-0" aria-hidden="true">
-        <div class="bg-orb-1 absolute -top-32 -left-32 w-96 h-96 rounded-full bg-primaryNeon/15 dark:bg-primaryNeon/20 blur-3xl"></div>
-        <div class="bg-orb-2 absolute bottom-0 -right-32 w-[28rem] h-[28rem] rounded-full bg-accentNeon/15 dark:bg-accentNeon/15 blur-3xl"></div>
+        <div class="bg-orb-1 absolute -top-32 -left-32 w-96 h-96 rounded-full bg-[#8b5cf6]/15 dark:bg-[#8b5cf6]/20 blur-3xl"></div>
+        <div class="bg-orb-2 absolute bottom-0 -right-32 w-[28rem] h-[28rem] rounded-full bg-[#8b5cf6]/10 dark:bg-[#8b5cf6]/15 blur-3xl"></div>
     </div>
 
-    <header class="sticky top-0 z-50 bg-white/85 dark:bg-darkBg/80 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
-        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between">
-            <div class="flex items-center gap-3 cursor-pointer group" onclick="window.location.href='index.php'">
-                <img src="assets/img/PicterAnimeLogo.png" alt="Picter Anime Logo" class="h-20 sm:h-24 w-auto object-contain transition-transform duration-300 group-hover:scale-105 group-hover:drop-shadow-[0_0_12px_rgba(139,92,246,0.5)]">
+    <!-- ==================== APP BAR / HEADER (DESKTOP & ANDROID) ==================== -->
+    <header class="sticky top-0 z-50 bg-white/90 dark:bg-darkBg/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
+        <div class="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 h-16 md:h-20 flex items-center justify-between gap-2">
+            <!-- Tombol Back App Bar Khusus Android -->
+            <div class="flex items-center gap-2.5 min-w-0 flex-1 md:flex-initial">
+                <a href="index.php" aria-label="Kembali ke Beranda" class="md:hidden w-9 h-9 rounded-xl bg-slate-800/80 border border-slate-700/80 text-slate-100 flex items-center justify-center active:scale-90 transition-transform flex-shrink-0">
+                    <i class="fa-solid fa-arrow-left text-xs"></i>
+                </a>
+                <span class="md:hidden text-sm font-extrabold text-white truncate">
+                    <?= htmlspecialchars($anime['title']); ?>
+                </span>
+
+                <!-- Logo Desktop -->
+                <a href="index.php" class="hidden md:flex items-center gap-3 group">
+                    <img src="assets/img/PicterAnimeLogo.png" alt="Picter Anime Logo" class="h-24 w-auto object-contain transition-transform duration-300 group-hover:scale-105 group-hover:drop-shadow-[0_0_12px_rgba(139,92,246,0.5)]">
+                </a>
             </div>
-            <div class="flex items-center gap-3">
-                <button id="themeToggleBtn" type="button" class="w-10 h-10 rounded-full bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-amber-400 hover:border-primaryNeon hover:scale-105 active:scale-95 transition-all" title="Ganti Tema">
-                    <i id="themeIcon" class="fa-solid fa-sun"></i>
+
+            <div class="flex items-center gap-2 sm:gap-3 flex-shrink-0">
+                <button id="themeToggleBtn" type="button" class="w-9 h-9 md:w-10 md:h-10 rounded-xl md:rounded-full bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-amber-400 hover:border-[#8b5cf6] active:scale-90 transition-all" title="Ganti Tema">
+                    <i id="themeIcon" class="fa-solid fa-sun text-xs md:text-sm"></i>
                 </button>
-                <a href="index.php" class="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800/80 dark:hover:bg-slate-700 hover:-translate-x-0.5 text-slate-800 dark:text-slate-200 text-sm font-semibold rounded-xl border border-slate-300 dark:border-slate-700 flex items-center gap-2 transition-all">
+                <a href="index.php" class="hidden md:flex group px-5 py-2.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800/80 dark:hover:bg-slate-700 hover:-translate-x-0.5 text-slate-800 dark:text-slate-200 text-sm font-semibold rounded-xl border border-slate-300 dark:border-slate-700 items-center gap-2 transition-all">
                     <i class="fa-solid fa-arrow-left transition-transform group-hover:-translate-x-1"></i> Kembali
                 </a>
             </div>
         </div>
     </header>
 
-    <main class="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-        <div class="detail-card-anim bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 rounded-3xl p-6 sm:p-8 shadow-2xl flex flex-col md:flex-row gap-8">
+    <!-- ==================== HERO BACKDROP MOBILE (KHAS APK ANDROID) ==================== -->
+    <div class="md:hidden relative w-full h-44 overflow-hidden bg-slate-950 -mb-24 pointer-events-none">
+        <img src="<?= htmlspecialchars($anime['image_url']); ?>" alt="" class="w-full h-full object-cover opacity-40 scale-125 blur-xl">
+        <div class="absolute inset-0 bg-gradient-to-b from-darkBg/30 via-darkBg/70 to-darkBg"></div>
+    </div>
+
+    <!-- ==================== MAIN CONTENT ==================== -->
+    <main class="relative z-10 max-w-6xl mx-auto px-3 sm:px-6 lg:px-8 py-4 md:py-10">
+        <div class="detail-card-anim bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 rounded-3xl p-4 sm:p-6 md:p-8 shadow-2xl flex flex-col md:flex-row gap-5 md:gap-8">
             
+            <!-- Kolom Poster & Aksi Desktop -->
             <div class="w-full md:w-72 flex-shrink-0 flex flex-col gap-4">
-                <div id="posterTiltCard" class="poster-3d-box rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 hover:border-primaryNeon/70 shadow-xl aspect-[3/4] transition-colors duration-300">
-                    <img src="<?= htmlspecialchars($anime['image_url']); ?>" alt="<?= htmlspecialchars($anime['title']); ?>" class="w-full h-full object-cover hover:scale-105 transition-transform duration-500">
+                <div id="posterTiltCard" class="poster-3d-box w-40 sm:w-48 md:w-full mx-auto rounded-2xl overflow-hidden border-2 border-white/15 md:border-slate-200 md:dark:border-slate-700 hover:border-[#8b5cf6]/70 shadow-2xl aspect-[3/4] transition-colors duration-300">
+                    <img src="<?= htmlspecialchars($anime['image_url']); ?>" alt="<?= htmlspecialchars($anime['title']); ?>" class="w-full h-full object-cover md:hover:scale-105 transition-transform duration-500">
                 </div>
 
+                <!-- Tombol Aksi Khusus Tablet/Desktop (Mobile pakai Sticky Bottom Bar) -->
                 <?php if ($favTargetId !== ''): ?>
-                <div class="flex flex-col gap-2.5">
-                    <?php if ($isApi && !empty($api_episodes)): 
-                        $firstEp = $api_episodes[0];
-                        $firstEpSlug = $firstEp['episodeId'] ?? '';
-                        $firstStream = $firstEp['streamUrl'] ?? '';
-                        $watchHref = $firstStream !== '' && filter_var($firstStream, FILTER_VALIDATE_URL)
-                            ? $firstStream
-                            : ($firstEpSlug !== '' ? 'watch.php?ep_slug=' . urlencode($firstEpSlug) : '');
-                        if ($watchHref !== ''):
-                    ?>
-                        <a href="<?= htmlspecialchars($watchHref); ?>" <?= $firstStream !== '' && filter_var($firstStream, FILTER_VALIDATE_URL) ? 'target="_blank" rel="noopener noreferrer"' : ''; ?> class="group w-full py-3 bg-gradient-to-r from-primaryNeon to-accentNeon gradient-btn-anim hover:opacity-95 hover:scale-[1.02] active:scale-95 text-white font-extrabold text-xs rounded-xl shadow-lg shadow-primaryNeon/30 transition-all flex items-center justify-center gap-2">
-                            <i class="fa-solid fa-play transition-transform duration-300 group-hover:scale-125"></i> Mulai Nonton
-                        </a>
-                    <?php endif; ?>
-                    <?php elseif (!$isApi && !empty($uploaded_episodes)): ?>
-                        <a href="watch.php?id=<?= intval($anime['id']); ?>&ep=<?= intval($uploaded_episodes[0]); ?>" class="group w-full py-3 bg-gradient-to-r from-primaryNeon to-accentNeon gradient-btn-anim hover:opacity-95 hover:scale-[1.02] active:scale-95 text-white font-extrabold text-xs rounded-xl shadow-lg shadow-primaryNeon/30 transition-all flex items-center justify-center gap-2">
-                            <i class="fa-solid fa-play transition-transform duration-300 group-hover:scale-125"></i> Mulai Nonton (Ep <?= intval($uploaded_episodes[0]); ?>)
+                <div class="hidden md:flex flex-col gap-2.5">
+                    <?php if ($primaryWatchHref !== ''): ?>
+                        <a href="<?= htmlspecialchars($primaryWatchHref); ?>" <?= $primaryWatchExternal ? 'target="_blank" rel="noopener noreferrer"' : ''; ?> class="group w-full py-3 bg-[#8b5cf6] hover:bg-[#7c3aed] hover:scale-[1.02] active:scale-95 text-white font-extrabold text-xs rounded-xl shadow-lg shadow-[#8b5cf6]/35 transition-all flex items-center justify-center gap-2">
+                            <i class="fa-solid fa-play transition-transform duration-300 group-hover:scale-125"></i> <?= htmlspecialchars($primaryWatchLabel); ?>
                         </a>
                     <?php endif; ?>
 
-                    <button type="button" id="favBtn"
+                    <button type="button"
+                        data-fav-btn="1"
                         data-id="<?= htmlspecialchars($favTargetId); ?>"
                         data-title="<?= htmlspecialchars($anime['title']); ?>"
                         data-image="<?= htmlspecialchars($anime['image_url']); ?>"
                         data-score="<?= htmlspecialchars($anime['score'] ?? '8.5'); ?>"
-                        class="w-full py-3 border font-bold text-xs rounded-xl shadow hover:scale-[1.02] active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer <?= $isFavorited ? 'bg-accentNeon/15 border-accentNeon text-accentNeon' : 'bg-slate-100 dark:bg-slate-900 hover:bg-slate-200 dark:hover:bg-slate-800 border-slate-300 dark:border-slate-700 hover:border-accentNeon text-slate-800 dark:text-slate-200 hover:text-accentNeon'; ?>">
-                        <i class="<?= $isFavorited ? 'fa-solid' : 'fa-regular'; ?> fa-heart text-accentNeon transition-transform" id="favIcon"></i>
-                        <span id="favText"><?= $isFavorited ? 'Tersimpan di Favorit' : 'Tambah ke Favorit'; ?></span>
+                        class="fav-action-btn w-full py-3 border font-bold text-xs rounded-xl shadow hover:scale-[1.02] active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer <?= $isFavorited ? 'bg-[#8b5cf6]/15 border-[#8b5cf6] text-[#8b5cf6]' : 'bg-slate-100 dark:bg-slate-900 hover:bg-slate-200 dark:hover:bg-slate-800 border-slate-300 dark:border-slate-700 hover:border-[#8b5cf6] text-slate-800 dark:text-slate-200 hover:text-[#8b5cf6]'; ?>">
+                        <i class="<?= $isFavorited ? 'fa-solid' : 'fa-regular'; ?> fa-heart text-[#8b5cf6] transition-transform fav-icon"></i>
+                        <span class="fav-text"><?= $isFavorited ? 'Tersimpan di Favorit' : 'Tambah ke Favorit'; ?></span>
                     </button>
                 </div>
                 <?php endif; ?>
             </div>
 
-            <div class="flex-grow flex flex-col justify-between">
+            <!-- Kolom Info, Sinopsis & Daftar Episode -->
+            <div class="flex-grow flex flex-col justify-between min-w-0">
                 <div>
-                    <div class="flex items-center gap-3 mb-3 flex-wrap">
-                        <span class="px-3 py-1 bg-amber-400/15 border border-amber-400/30 text-amber-500 dark:text-amber-400 rounded-full text-xs font-bold flex items-center gap-1.5 hover:scale-105 transition-transform">
+                    <!-- Badge Info -->
+                    <div class="flex items-center justify-center md:justify-start gap-2 mb-3 flex-wrap">
+                        <span class="px-2.5 py-1 bg-amber-400/15 border border-amber-400/30 text-amber-500 dark:text-amber-400 rounded-full text-[11px] font-bold flex items-center gap-1">
                             <i class="fa-solid fa-star animate-pulse"></i> <?= htmlspecialchars($anime['score'] ?? '8.0'); ?>
                         </span>
-                        <span class="px-3 py-1 bg-purple-500/15 border border-purple-500/30 text-purple-600 dark:text-purple-400 rounded-full text-xs font-bold hover:scale-105 transition-transform">
+                        <span class="px-2.5 py-1 bg-[#8b5cf6]/15 border border-[#8b5cf6]/30 text-[#8b5cf6] rounded-full text-[11px] font-bold">
                             <?= htmlspecialchars($anime['type']); ?>
                         </span>
-                        <span class="px-3 py-1 bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-full text-xs font-medium hover:scale-105 transition-transform">
+                        <span class="px-2.5 py-1 bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-full text-[11px] font-medium">
                             <?= htmlspecialchars($anime['status']); ?>
                         </span>
                     </div>
 
-                    <h1 class="text-2xl sm:text-4xl font-extrabold text-slate-900 dark:text-white mb-4"><?= htmlspecialchars($anime['title']); ?></h1>
+                    <h1 class="text-xl sm:text-3xl md:text-4xl font-extrabold text-center md:text-left text-slate-900 dark:text-white mb-4 leading-snug break-words">
+                        <?= htmlspecialchars($anime['title']); ?>
+                    </h1>
 
-                    <h3 class="text-sm font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider mb-2">Sinopsis:</h3>
-                    <p class="text-slate-700 dark:text-slate-300 text-sm sm:text-base leading-relaxed mb-6 whitespace-pre-line">
-                        <?= htmlspecialchars($anime['synopsis']); ?>
-                    </p>
+                    <!-- Sinopsis dengan Expand/Collapse di Mobile -->
+                    <div class="mb-5 md:mb-6">
+                        <div class="flex items-center justify-between mb-1.5">
+                            <h3 class="text-xs md:text-sm font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Sinopsis:</h3>
+                            <button type="button" id="toggleSynopsisBtn" class="md:hidden text-[11px] font-bold text-[#8b5cf6] active:scale-95">
+                                Selengkapnya
+                            </button>
+                        </div>
+                        <p id="synopsisText" class="text-slate-700 dark:text-slate-300 text-xs sm:text-sm md:text-base leading-relaxed whitespace-pre-line line-clamp-4 md:line-clamp-none transition-all">
+                            <?= htmlspecialchars($anime['synopsis']); ?>
+                        </p>
+                    </div>
                 </div>
 
+                <!-- Daftar Episode -->
                 <div>
                     <div class="flex items-center justify-between mb-3">
-                        <h3 class="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                            <i class="fa-solid fa-list text-primaryNeon"></i> Daftar Episode
+                        <h3 id="episodeSection" class="text-xs md:text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                            <i class="fa-solid fa-list text-[#8b5cf6]"></i> Daftar Episode
                         </h3>
+                        <span class="text-[11px] font-semibold text-slate-400">
+                            <?= $isApi ? count($api_episodes) . ' Episode' : count($uploaded_episodes) . ' Episode'; ?>
+                        </span>
                     </div>
 
                     <?php if ($isApi): ?>
                         <?php if (!empty($api_episodes)): ?>
-                            <div class="grid grid-cols-3 sm:grid-cols-5 gap-2.5 max-h-60 overflow-y-auto p-2 bg-slate-100 dark:bg-slate-950/40 rounded-2xl border border-slate-200 dark:border-slate-800/80">
+                            <div class="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2 sm:gap-2.5 max-h-72 md:max-h-60 overflow-y-auto p-2 bg-slate-100 dark:bg-slate-950/50 rounded-2xl border border-slate-200 dark:border-slate-800/80">
                                 <?php foreach ($api_episodes as $epIdx => $epItem): 
                                     $epSlug = trim((string)($epItem['episodeId'] ?? ''));
                                     $epStream = trim((string)($epItem['streamUrl'] ?? ''));
@@ -838,8 +1023,8 @@ if ($user_id > 0 && $favTargetId !== '') {
                                     <a href="<?= htmlspecialchars($epHref); ?>"
                                        <?= $isDirectUrl ? 'target="_blank" rel="noopener noreferrer"' : ''; ?>
                                        title="<?= htmlspecialchars($epLabel); ?>"
-                                       style="animation-delay: <?= min($epIdx * 35, 600); ?>ms;"
-                                       class="ep-item-anim py-2.5 px-2 bg-white dark:bg-slate-900 hover:bg-primaryNeon hover:text-white hover:-translate-y-0.5 hover:scale-[1.03] active:scale-95 hover:shadow-md hover:shadow-primaryNeon/30 border border-slate-200 dark:border-slate-700/80 hover:border-primaryNeon rounded-xl text-xs font-bold text-slate-800 dark:text-slate-300 transition-all flex items-center justify-center text-center shadow-sm">
+                                       style="animation-delay: <?= min($epIdx * 30, 500); ?>ms;"
+                                       class="ep-item-anim min-h-[42px] py-2.5 px-2 bg-white dark:bg-slate-900 hover:bg-[#8b5cf6] hover:text-white active:bg-[#8b5cf6] active:text-white active:scale-95 border border-slate-200 dark:border-slate-700/80 hover:border-[#8b5cf6] rounded-xl text-[11px] sm:text-xs font-bold text-slate-800 dark:text-slate-300 transition-all flex items-center justify-center text-center shadow-sm">
                                         <?= htmlspecialchars($epShort); ?>
                                     </a>
                                 <?php endforeach; ?>
@@ -850,16 +1035,16 @@ if ($user_id > 0 && $favTargetId !== '') {
 
                     <?php else: ?>
                         <?php if ($max_episode > 0): ?>
-                            <div class="grid grid-cols-4 sm:grid-cols-6 gap-2.5 max-h-48 overflow-y-auto p-2 bg-slate-100 dark:bg-slate-950/40 rounded-2xl border border-slate-200 dark:border-slate-800/80">
+                            <div class="grid grid-cols-4 sm:grid-cols-6 gap-2 sm:gap-2.5 max-h-60 md:max-h-48 overflow-y-auto p-2 bg-slate-100 dark:bg-slate-950/50 rounded-2xl border border-slate-200 dark:border-slate-800/80">
                                 <?php for ($i = 1; $i <= $max_episode; $i++): ?>
                                     <?php if (in_array($i, $uploaded_episodes)): ?>
-                                        <a href="watch.php?id=<?= intval($anime['id']); ?>&ep=<?= $i; ?>" style="animation-delay: <?= min($i * 35, 600); ?>ms;" class="ep-item-anim py-2.5 px-2 bg-white dark:bg-slate-900 hover:bg-primaryNeon hover:text-white hover:-translate-y-0.5 hover:scale-[1.04] active:scale-95 hover:shadow-md hover:shadow-primaryNeon/30 border border-slate-200 dark:border-slate-700/80 hover:border-primaryNeon rounded-xl text-xs font-bold text-slate-800 dark:text-slate-300 transition-all flex flex-col items-center justify-center gap-1 group">
-                                            <span class="text-[10px] text-slate-400 group-hover:text-white/80">Ep</span>
+                                        <a href="watch.php?id=<?= intval($anime['id']); ?>&ep=<?= $i; ?>" style="animation-delay: <?= min($i * 30, 500); ?>ms;" class="ep-item-anim min-h-[44px] py-2 px-2 bg-white dark:bg-slate-900 hover:bg-[#8b5cf6] hover:text-white active:bg-[#8b5cf6] active:text-white active:scale-95 border border-slate-200 dark:border-slate-700/80 hover:border-[#8b5cf6] rounded-xl text-xs font-bold text-slate-800 dark:text-slate-300 transition-all flex flex-col items-center justify-center gap-0.5 group">
+                                            <span class="text-[9px] text-slate-400 group-hover:text-white/80">Ep</span>
                                             <span><?= $i; ?></span>
                                         </a>
                                     <?php else: ?>
-                                        <div style="animation-delay: <?= min($i * 25, 500); ?>ms;" class="ep-item-anim py-2.5 px-2 bg-slate-200/50 dark:bg-slate-950 border border-slate-200 dark:border-slate-900 rounded-xl text-xs font-bold text-slate-400 dark:text-slate-600 flex flex-col items-center justify-center gap-1 cursor-not-allowed opacity-50 select-none" title="Episode belum di-upload">
-                                            <span class="text-[10px]">Ep</span>
+                                        <div style="animation-delay: <?= min($i * 25, 450); ?>ms;" class="ep-item-anim min-h-[44px] py-2 px-2 bg-slate-200/50 dark:bg-slate-950 border border-slate-200 dark:border-slate-900 rounded-xl text-xs font-bold text-slate-400 dark:text-slate-600 flex flex-col items-center justify-center gap-0.5 cursor-not-allowed opacity-50 select-none" title="Episode belum di-upload">
+                                            <span class="text-[9px]">Ep</span>
                                             <span><?= $i; ?></span>
                                         </div>
                                     <?php endif; ?>
@@ -881,20 +1066,135 @@ if ($user_id > 0 && $favTargetId !== '') {
         <?php endif; ?>
     </main>
 
+    <!-- ==================== STICKY BOTTOM ACTION BAR (KHUSUS ANDROID APK) ==================== -->
+    <?php if ($favTargetId !== ''): ?>
+    <div class="md:hidden fixed bottom-0 inset-x-0 z-50 bg-white/95 dark:bg-darkBg/95 backdrop-blur-xl border-t border-slate-200 dark:border-slate-800/90 px-3 pt-2.5" style="padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));">
+        <div class="flex items-center gap-2.5 max-w-lg mx-auto">
+            <button type="button"
+                data-fav-btn="1"
+                data-id="<?= htmlspecialchars($favTargetId); ?>"
+                data-title="<?= htmlspecialchars($anime['title']); ?>"
+                data-image="<?= htmlspecialchars($anime['image_url']); ?>"
+                data-score="<?= htmlspecialchars($anime['score'] ?? '8.5'); ?>"
+                aria-label="Favorit"
+                class="fav-action-btn h-12 px-4 rounded-2xl border font-bold text-xs active:scale-90 transition-all flex items-center justify-center gap-2 flex-shrink-0 <?= $isFavorited ? 'bg-[#8b5cf6]/15 border-[#8b5cf6] text-[#8b5cf6]' : 'bg-slate-100 dark:bg-slate-900 border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200'; ?>">
+                <i class="<?= $isFavorited ? 'fa-solid' : 'fa-regular'; ?> fa-heart text-base text-[#8b5cf6] fav-icon"></i>
+                <span class="fav-text"><?= $isFavorited ? 'Favorit' : 'Simpan'; ?></span>
+            </button>
+
+            <?php if ($primaryWatchHref !== ''): ?>
+                <a href="<?= htmlspecialchars($primaryWatchHref); ?>" <?= $primaryWatchExternal ? 'target="_blank" rel="noopener noreferrer"' : ''; ?> class="flex-1 h-12 rounded-2xl bg-[#8b5cf6] hover:bg-[#7c3aed] active:scale-95 text-white font-extrabold text-xs shadow-lg shadow-[#8b5cf6]/35 flex items-center justify-center gap-2 transition-all">
+                    <i class="fa-solid fa-play"></i>
+                    <span><?= htmlspecialchars($primaryWatchLabel); ?></span>
+                </a>
+            <?php else: ?>
+                <a href="#episodeSection" class="flex-1 h-12 rounded-2xl bg-slate-800 text-slate-300 font-bold text-xs flex items-center justify-center gap-2">
+                    <i class="fa-solid fa-list"></i>
+                    <span>Pilih Episode</span>
+                </a>
+            <?php endif; ?>
+        </div>
+    </div>
+    <?php endif; ?>
+
+    <!-- ==================== MODAL LOGIN FAVORIT (PENGGANTI ALERT BROWSER) ==================== -->
+    <div id="loginPromptModal" class="hidden fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/75 backdrop-blur-md">
+        <div class="relative w-full max-w-sm bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 rounded-3xl shadow-2xl overflow-hidden">
+            <div class="p-6 text-center">
+                <div class="w-14 h-14 mx-auto mb-4 rounded-2xl bg-[#8b5cf6]/15 border border-[#8b5cf6]/30 text-[#8b5cf6] flex items-center justify-center text-2xl shadow-lg shadow-[#8b5cf6]/20">
+                    <i class="fa-solid fa-heart"></i>
+                </div>
+                <h3 class="text-lg font-extrabold text-slate-900 dark:text-white">Simpan ke Favorit</h3>
+                <p id="loginPromptText" class="text-xs text-slate-600 dark:text-slate-300 mt-2 leading-relaxed">
+                    Silakan masuk ke akun PicterAnime terlebih dahulu untuk menyimpan anime ke daftar favoritmu.
+                </p>
+                <div class="mt-6 flex items-center gap-2.5">
+                    <button type="button" id="closeLoginPromptBtn" class="flex-1 py-3 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition-all active:scale-95 cursor-pointer">
+                        Nanti Saja
+                    </button>
+                    <a href="login.php" class="flex-1 py-3 rounded-xl bg-[#8b5cf6] hover:bg-[#7c3aed] text-white text-xs font-extrabold shadow-lg shadow-[#8b5cf6]/30 transition-all active:scale-95 flex items-center justify-center gap-1.5">
+                        <i class="fa-solid fa-right-to-bracket"></i> Masuk Sekarang
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <script>
-        // ==================== SCROLL PROGRESS, SPARKS & 3D POSTER TILT ====================
+        // ==================== FAST PAGE LOADER (ANTI BLANK) ====================
+        (function () {
+            const loader = document.getElementById('pageLoader');
+            if (!loader) return;
+
+            function hideLoader() {
+                if (loader.dataset.hidden) return;
+                loader.dataset.hidden = '1';
+                loader.classList.add('loader-done');
+                setTimeout(() => loader.remove(), 400);
+            }
+
+            if (document.readyState === 'interactive' || document.readyState === 'complete') {
+                setTimeout(hideLoader, 150);
+            } else {
+                document.addEventListener('DOMContentLoaded', () => setTimeout(hideLoader, 150));
+            }
+            setTimeout(hideLoader, 1200);
+        })();
+
+        // ==================== SCROLL PROGRESS, TRANSITION, SPARKS & 3D TILT ====================
         document.addEventListener('DOMContentLoaded', () => {
+            const mainHeader  = document.querySelector('header');
             const progressBar = document.getElementById('scrollProgressBar');
+
             window.addEventListener('scroll', () => {
-                if (!progressBar) return;
-                const docHeight = document.documentElement.scrollHeight - window.innerHeight;
-                const scrolled = docHeight > 0 ? (window.scrollY / docHeight) * 100 : 0;
-                progressBar.style.width = scrolled + '%';
+                if (mainHeader) {
+                    mainHeader.classList.toggle('header-scrolled', window.scrollY > 30);
+                }
+                if (progressBar) {
+                    const docHeight = document.documentElement.scrollHeight - window.innerHeight;
+                    const scrolled = docHeight > 0 ? (window.scrollY / docHeight) * 100 : 0;
+                    progressBar.style.width = scrolled + '%';
+                }
             }, { passive: true });
 
+            // Expand/Collapse Sinopsis di Mobile
+            const toggleSynBtn = document.getElementById('toggleSynopsisBtn');
+            const synText      = document.getElementById('synopsisText');
+            if (toggleSynBtn && synText) {
+                let expanded = false;
+                toggleSynBtn.addEventListener('click', () => {
+                    expanded = !expanded;
+                    synText.classList.toggle('line-clamp-4', !expanded);
+                    toggleSynBtn.textContent = expanded ? 'Ringkas' : 'Selengkapnya';
+                });
+            }
+
+            // Smooth Page Transition Curtain saat klik tautan internal
+            const curtain = document.getElementById('pageTransitionCurtain');
+            if (curtain) {
+                document.querySelectorAll('a[href]').forEach(link => {
+                    const href = link.getAttribute('href');
+                    if (!href || href.startsWith('#') || href.startsWith('javascript:') || link.target === '_blank') return;
+
+                    link.addEventListener('click', (e) => {
+                        if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+                        e.preventDefault();
+                        curtain.classList.add('is-entering');
+                        setTimeout(() => {
+                            window.location.href = href;
+                        }, 330);
+                    });
+                });
+
+                window.addEventListener('pageshow', (e) => {
+                    if (e.persisted) curtain.classList.remove('is-entering');
+                });
+            }
+
+            // Ambient Floating Sparks (Desktop)
             const particleContainer = document.getElementById('ambientParticles');
-            if (particleContainer && window.innerWidth >= 640) {
-                const colors = ['rgba(139,92,246,0.55)', 'rgba(236,72,153,0.55)', 'rgba(56,189,248,0.45)', 'rgba(251,191,36,0.45)'];
+            if (particleContainer && window.innerWidth >= 768) {
+                const colors = ['rgba(139,92,246,0.55)', 'rgba(167,139,250,0.5)', 'rgba(56,189,248,0.45)', 'rgba(251,191,36,0.45)'];
                 for (let i = 0; i < 14; i++) {
                     const dot = document.createElement('span');
                     const size = Math.floor(Math.random() * 5) + 3;
@@ -910,8 +1210,9 @@ if ($user_id > 0 && $favTargetId !== '') {
                 }
             }
 
+            // 3D Poster Tilt (Desktop)
             const posterCard = document.getElementById('posterTiltCard');
-            if (posterCard && window.matchMedia('(hover: hover)').matches) {
+            if (posterCard && window.matchMedia('(hover: hover) and (pointer: fine)').matches) {
                 posterCard.addEventListener('mousemove', (e) => {
                     const rect = posterCard.getBoundingClientRect();
                     const x = e.clientX - rect.left;
@@ -930,6 +1231,7 @@ if ($user_id > 0 && $favTargetId !== '') {
             }
         });
 
+        // ==================== THEME TOGGLE ====================
         const themeToggleBtn = document.getElementById('themeToggleBtn');
         const themeIcon = document.getElementById('themeIcon');
         const htmlEl = document.documentElement;
@@ -950,43 +1252,75 @@ if ($user_id > 0 && $favTargetId !== '') {
             themeIcon.classList.add('theme-spin');
         });
 
-        document.getElementById('favBtn')?.addEventListener('click', function () {
-            const btn  = this;
-            const icon = document.getElementById('favIcon');
-            const text = document.getElementById('favText');
+        // ==================== CUSTOM LOGIN MODAL & TOGGLE FAVORITE (DESKTOP + MOBILE) ====================
+        const loginPromptModal    = document.getElementById('loginPromptModal');
+        const loginPromptText     = document.getElementById('loginPromptText');
+        const closeLoginPromptBtn = document.getElementById('closeLoginPromptBtn');
 
-            const formData = new FormData();
-            formData.append('anime_id', btn.dataset.id);
-            formData.append('title', btn.dataset.title);
-            formData.append('image_url', btn.dataset.image);
-            formData.append('score', btn.dataset.score);
+        function openLoginPrompt(msg) {
+            if (!loginPromptModal) return;
+            if (msg && loginPromptText) loginPromptText.textContent = msg;
+            loginPromptModal.classList.remove('hidden');
+        }
 
-            fetch('toggle_favorite.php', {
-                method: 'POST',
-                body: formData
-            })
-            .then(res => res.json())
-            .then(data => {
-                if (data.status === 'unauthorized') {
-                    alert(data.message);
-                    window.location.href = 'login.php';
-                    return;
+        closeLoginPromptBtn?.addEventListener('click', () => {
+            loginPromptModal?.classList.add('hidden');
+        });
+
+        loginPromptModal?.addEventListener('click', (e) => {
+            if (e.target === loginPromptModal) {
+                loginPromptModal.classList.add('hidden');
+            }
+        });
+
+        function syncAllFavButtons(isAdded) {
+            document.querySelectorAll('.fav-action-btn').forEach(btn => {
+                const icon = btn.querySelector('.fav-icon');
+                const text = btn.querySelector('.fav-text');
+                const isMobileBar = btn.classList.contains('h-12');
+
+                if (isAdded) {
+                    btn.classList.remove('bg-slate-100', 'dark:bg-slate-900', 'border-slate-300', 'dark:border-slate-700', 'text-slate-800', 'dark:text-slate-200');
+                    btn.classList.add('bg-[#8b5cf6]/15', 'border-[#8b5cf6]', 'text-[#8b5cf6]');
+                    if (icon) icon.className = 'fa-solid fa-heart text-[#8b5cf6] heart-burst-anim fav-icon' + (isMobileBar ? ' text-base' : '');
+                    if (text) text.textContent = isMobileBar ? 'Favorit' : 'Tersimpan di Favorit';
+                } else {
+                    btn.classList.remove('bg-[#8b5cf6]/15', 'border-[#8b5cf6]', 'text-[#8b5cf6]');
+                    btn.classList.add('bg-slate-100', 'dark:bg-slate-900', 'border-slate-300', 'dark:border-slate-700', 'text-slate-800', 'dark:text-slate-200');
+                    if (icon) icon.className = 'fa-regular fa-heart text-[#8b5cf6] fav-icon' + (isMobileBar ? ' text-base' : '');
+                    if (text) text.textContent = isMobileBar ? 'Simpan' : 'Tambah ke Favorit';
                 }
-                if (data.status === 'added') {
-                    btn.className = 'w-full py-3 border font-bold text-xs rounded-xl shadow hover:scale-[1.02] active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer bg-accentNeon/15 border-accentNeon text-accentNeon';
-                    icon.className = 'fa-solid fa-heart text-accentNeon heart-burst-anim';
-                    text.textContent = 'Tersimpan di Favorit';
-                } else if (data.status === 'removed') {
-                    btn.className = 'w-full py-3 border font-bold text-xs rounded-xl shadow hover:scale-[1.02] active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer bg-slate-100 dark:bg-slate-900 hover:bg-slate-200 dark:hover:bg-slate-800 border-slate-300 dark:border-slate-700 hover:border-accentNeon text-slate-800 dark:text-slate-200 hover:text-accentNeon';
-                    icon.className = 'fa-regular fa-heart text-accentNeon';
-                    text.textContent = 'Tambah ke Favorit';
-                }
-            })
-            .catch(() => {});
+            });
+        }
+
+        document.querySelectorAll('[data-fav-btn]').forEach(btn => {
+            btn.addEventListener('click', function () {
+                const formData = new FormData();
+                formData.append('anime_id', this.dataset.id);
+                formData.append('title', this.dataset.title);
+                formData.append('image_url', this.dataset.image);
+                formData.append('score', this.dataset.score);
+
+                fetch('toggle_favorite.php', {
+                    method: 'POST',
+                    body: formData
+                })
+                .then(res => res.json())
+                .then(data => {
+                    if (data.status === 'unauthorized') {
+                        openLoginPrompt(data.message || 'Silakan login terlebih dahulu untuk menyimpan favorit!');
+                        return;
+                    }
+                    if (data.status === 'added') {
+                        syncAllFavButtons(true);
+                    } else if (data.status === 'removed') {
+                        syncAllFavButtons(false);
+                    }
+                })
+                .catch(() => {});
+            });
         });
     </script>
-
-    <?php if (file_exists('footer.php')) include 'footer.php'; ?>
 
 </body>
 </html>

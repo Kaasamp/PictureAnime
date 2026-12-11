@@ -1,5 +1,5 @@
 <?php
-session_start();
+require_once __DIR__ . '/session_config.php';
 require_once 'funtion.php';
 
 function fetchScheduleApi($url, $ttl = 1800) {
@@ -52,12 +52,15 @@ if (is_array($rawSchedule)) {
 
 $days     = array_keys($scheduleByDay);
 $firstDay = $days[0] ?? '';
+$isLoggedIn = !empty($_SESSION['user_id']) || !empty($_SESSION['id']) || !empty($_SESSION['username']) || !empty($_SESSION['user']);
 ?>
 <!DOCTYPE html>
 <html lang="id" class="dark">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#0b0f19">
+    <meta name="mobile-web-app-capable" content="yes">
     <title>Jadwal Rilis Anime - PicterAnime</title>
     <script>
         document.documentElement.classList.toggle('dark', localStorage.getItem('theme') !== 'light');
@@ -71,58 +74,135 @@ $firstDay = $days[0] ?? '';
                     colors: {
                         darkBg: '#0b0f19',
                         cardBg: '#131b2e',
-                        primaryNeon: '#8b5cf6',
-                        accentNeon: '#ec4899',
+                        primaryNeon: '#7c3aed',
+                        accentNeon: '#8b5cf6',
                     }
                 }
             }
         }
     </script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800;900&display=swap" rel="stylesheet">
     <style>
-        body { font-family: 'Inter', sans-serif; }
+        html { scroll-behavior: smooth; -webkit-tap-highlight-color: transparent; }
+        body {
+            font-family: 'Inter', sans-serif;
+            overflow-x: hidden;
+            touch-action: manipulation;
+            overscroll-behavior-y: contain;
+            padding-bottom: calc(5rem + env(safe-area-inset-bottom, 0px));
+        }
+        @media (min-width: 768px) {
+            body { padding-bottom: 0; overscroll-behavior-y: auto; }
+        }
         .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+        .btn-ref-purple {
+            background-color: #7c3aed;
+            color: #ffffff;
+            box-shadow: 0 8px 20px -6px rgba(124, 58, 237, 0.55);
+            transition: background-color 0.2s ease, transform 0.15s ease, box-shadow 0.2s ease;
+        }
+        .btn-ref-purple:hover {
+            background-color: #8b5cf6;
+            box-shadow: 0 10px 24px -6px rgba(124, 58, 237, 0.7);
+        }
+        .btn-ref-purple:active {
+            transform: scale(0.96);
+        }
+
+        .schedule-card:active {
+            transform: scale(0.965);
+            filter: brightness(1.06);
+        }
+
+        @media (max-width: 767px) {
+            header {
+                padding-top: env(safe-area-inset-top, 0px);
+                background: rgba(11, 15, 25, 0.94) !important;
+                backdrop-filter: blur(20px);
+                -webkit-backdrop-filter: blur(20px);
+            }
+            header > div:first-child { height: 58px !important; }
+            main { padding-top: 16px !important; }
+        }
     </style>
 </head>
 <body class="bg-slate-50 text-slate-900 dark:bg-darkBg dark:text-slate-100 min-h-screen flex flex-col justify-between transition-colors duration-300">
 
     <!-- Navbar -->
-    <header class="sticky top-0 z-50 bg-white/85 dark:bg-darkBg/85 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
-        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between gap-4">
-            <a href="index.php" class="flex items-center gap-3">
-                <img src="assets/img/PicterAnimeLogo.png" alt="PicterAnime Logo" class="h-20 w-37 object-contain">
+    <header class="sticky top-0 z-50 bg-white/90 dark:bg-darkBg/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800">
+        <div class="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 h-16 sm:h-20 flex items-center justify-between gap-2 sm:gap-4">
+            <a href="index.php" class="flex items-center gap-2 flex-shrink-0 active:scale-95 transition-transform">
+                <img src="assets/img/PicterAnimeLogo.png" alt="PicterAnime Logo" class="h-12 sm:h-20 w-auto object-contain">
             </a>
 
-            <div class="flex items-center gap-2.5 sm:gap-3">
+            <nav class="hidden md:flex items-center gap-6 text-xs font-bold text-slate-600 dark:text-slate-300">
+                <a href="index.php" class="hover:text-[#7c3aed] transition-colors flex items-center gap-1.5">
+                    <i class="fa-solid fa-house"></i> Beranda
+                </a>
+                <a href="ongoing.php" class="hover:text-[#7c3aed] transition-colors flex items-center gap-1.5">
+                    <i class="fa-solid fa-bolt"></i> Ongoing
+                </a>
+                <a href="completed.php" class="hover:text-[#7c3aed] transition-colors flex items-center gap-1.5">
+                    <i class="fa-solid fa-circle-check"></i> Completed
+                </a>
+                <a href="jadwal.php" class="text-[#7c3aed] transition-colors flex items-center gap-1.5">
+                    <i class="fa-solid fa-calendar-days"></i> Jadwal
+                </a>
+            </nav>
+
+            <div class="flex items-center gap-2 sm:gap-3">
                 <!-- Switch Gelap / Terang -->
-                <button id="themeToggleBtn" type="button" class="w-10 h-10 rounded-full bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-amber-400 hover:border-primaryNeon transition-all flex-shrink-0" title="Ganti Tema">
-                    <i id="themeIcon" class="fa-solid fa-sun"></i>
+                <button id="themeToggleBtn" type="button" aria-label="Ganti Tema" class="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl sm:rounded-full bg-slate-100 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 flex items-center justify-center text-slate-600 dark:text-amber-400 hover:border-[#7c3aed] active:scale-90 transition-all flex-shrink-0" title="Ganti Tema">
+                    <i id="themeIcon" class="fa-solid fa-sun text-xs sm:text-sm"></i>
                 </button>
 
-                <a href="index.php" class="px-4 sm:px-5 py-2.5 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold rounded-xl border border-slate-300 dark:border-slate-700 flex items-center gap-2 transition-all">
-                    <i class="fa-solid fa-arrow-left"></i> Kembali ke Beranda
+                <a href="index.php" class="btn-ref-purple px-3.5 sm:px-5 py-2 sm:py-2.5 text-xs font-bold rounded-xl flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
+                    <i class="fa-solid fa-arrow-left"></i> <span>Beranda</span>
                 </a>
             </div>
+        </div>
+
+        <!-- Quick Menu Bar Horizontal ala Chip Android -->
+        <div class="md:hidden flex items-center gap-2 px-3.5 py-2 bg-slate-100/90 dark:bg-slate-900/95 border-t border-slate-200/80 dark:border-slate-800/80 overflow-x-auto no-scrollbar text-[11px] font-bold">
+            <a href="index.php" class="px-3.5 py-1.5 rounded-2xl bg-white dark:bg-cardBg text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 flex items-center gap-1.5 flex-shrink-0 active:scale-95 transition-transform">
+                <i class="fa-solid fa-house text-[#7c3aed]"></i> Beranda
+            </a>
+            <a href="ongoing.php" class="px-3.5 py-1.5 rounded-2xl bg-white dark:bg-cardBg text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 flex items-center gap-1.5 flex-shrink-0 active:scale-95 transition-transform">
+                <i class="fa-solid fa-bolt text-[#8b5cf6]"></i> Ongoing
+            </a>
+            <a href="completed.php" class="px-3.5 py-1.5 rounded-2xl bg-white dark:bg-cardBg text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 flex items-center gap-1.5 flex-shrink-0 active:scale-95 transition-transform">
+                <i class="fa-solid fa-circle-check text-[#8b5cf6]"></i> Completed
+            </a>
+            <a href="jadwal.php" class="btn-ref-purple px-3.5 py-1.5 rounded-2xl font-extrabold flex items-center gap-1.5 flex-shrink-0">
+                <i class="fa-solid fa-calendar-days"></i> Jadwal
+            </a>
         </div>
     </header>
 
     <!-- Konten Utama -->
-    <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 flex-grow w-full">
-        <div class="mb-6">
-            <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white flex items-center gap-3">
-                <i class="fa-solid fa-calendar-days text-amber-400"></i> Jadwal Rilis Anime
-            </h1>
-            <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Pilih hari di bawah untuk melihat daftar anime yang tayang.</p>
+    <main class="max-w-7xl mx-auto px-3.5 sm:px-6 lg:px-8 py-6 sm:py-10 flex-grow w-full">
+        <div class="mb-5 sm:mb-6 flex items-center justify-between gap-3">
+            <div>
+                <h1 class="text-xl sm:text-3xl font-black text-slate-900 dark:text-white flex items-center gap-2.5">
+                    <span class="w-9 h-9 sm:w-11 sm:h-11 rounded-2xl bg-[#7c3aed]/15 text-[#8b5cf6] flex items-center justify-center text-base sm:text-lg flex-shrink-0">
+                        <i class="fa-solid fa-calendar-days"></i>
+                    </span>
+                    <span>Jadwal Rilis Anime</span>
+                </h1>
+                <p class="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 mt-1">Geser dan pilih hari untuk melihat anime yang tayang.</p>
+            </div>
         </div>
 
         <?php if (!empty($scheduleByDay)): ?>
-            <!-- Tombol Tab Hari -->
-            <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-4 mb-6 border-b border-slate-200 dark:border-slate-800">
+            <!-- Tombol Tab Hari (Swipeable Chip ala Android) -->
+            <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-3.5 mb-5 sm:mb-6 border-b border-slate-200 dark:border-slate-800">
                 <?php foreach ($days as $idx => $dayName): ?>
                     <button type="button"
                         onclick="switchScheduleDay('<?= htmlspecialchars($dayName, ENT_QUOTES); ?>', this)"
-                        class="schedule-tab px-5 py-2.5 rounded-xl text-xs font-extrabold whitespace-nowrap transition-all cursor-pointer <?= $idx === 0 ? 'bg-gradient-to-r from-primaryNeon to-accentNeon text-white shadow-lg shadow-primaryNeon/25' : 'bg-white dark:bg-cardBg text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:border-primaryNeon'; ?>">
+                        class="schedule-tab px-4 sm:px-5 py-2 sm:py-2.5 rounded-2xl text-xs font-extrabold whitespace-nowrap transition-all cursor-pointer flex-shrink-0 <?= $idx === 0 ? 'btn-ref-purple' : 'bg-white dark:bg-cardBg text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:border-[#7c3aed] active:scale-95'; ?>">
                         <?= htmlspecialchars($dayName); ?>
                     </button>
                 <?php endforeach; ?>
@@ -132,22 +212,22 @@ $firstDay = $days[0] ?? '';
             <?php foreach ($scheduleByDay as $dayName => $items): ?>
                 <div data-schedule-panel="<?= htmlspecialchars($dayName); ?>" class="schedule-panel <?= $dayName === $firstDay ? '' : 'hidden'; ?>">
                     <?php if (!empty($items)): ?>
-                        <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-5">
+                        <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-5">
                             <?php foreach ($items as $anime): 
                                 $slug   = $anime['animeId'] ?? $anime['slug'] ?? '';
                                 $title  = $anime['title'] ?? 'Tanpa Judul';
-                                $poster = $anime['poster'] ?? 'https://placehold.co/300x420/131b2e/8b5cf6?text=Jadwal';
+                                $poster = $anime['poster'] ?? 'https://placehold.co/300x420/131b2e/7c3aed?text=Jadwal';
                                 $time   = $anime['releaseTime'] ?? $anime['time'] ?? $dayName;
                             ?>
-                                <a href="detail.php?slug=<?= urlencode($slug); ?>" class="group bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 hover:border-amber-400 rounded-2xl overflow-hidden transition-all shadow-md hover:shadow-xl flex flex-col">
+                                <a href="detail.php?slug=<?= urlencode($slug); ?>" class="schedule-card group bg-white dark:bg-cardBg border border-slate-200 dark:border-slate-800 hover:border-[#7c3aed] rounded-2xl overflow-hidden transition-all shadow-md hover:shadow-xl hover:shadow-[#7c3aed]/20 flex flex-col">
                                     <div class="relative aspect-[3/4] overflow-hidden bg-slate-900">
-                                        <span class="absolute top-2.5 left-2.5 z-10 px-2.5 py-1 rounded-lg bg-black/80 backdrop-blur-md text-amber-400 text-[10px] font-bold">
-                                            <i class="fa-regular fa-clock mr-1"></i><?= htmlspecialchars($time); ?>
+                                        <span class="absolute top-2 left-2 z-10 px-2 py-1 rounded-xl bg-black/80 backdrop-blur-md text-[#c4b5fd] text-[10px] font-bold border border-white/10">
+                                            <i class="fa-regular fa-clock mr-1 text-[#8b5cf6]"></i><?= htmlspecialchars($time); ?>
                                         </span>
                                         <img src="<?= htmlspecialchars($poster); ?>" alt="<?= htmlspecialchars($title); ?>" loading="lazy" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300">
                                     </div>
-                                    <div class="p-3.5 flex-grow flex items-center">
-                                        <h2 class="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 group-hover:text-amber-500 dark:group-hover:text-amber-400 line-clamp-2 transition-colors">
+                                    <div class="p-2.5 sm:p-3.5 flex-grow flex items-center">
+                                        <h2 class="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-slate-100 group-hover:text-[#8b5cf6] line-clamp-2 transition-colors">
                                             <?= htmlspecialchars($title); ?>
                                         </h2>
                                     </div>
@@ -170,7 +250,44 @@ $firstDay = $days[0] ?? '';
         <?php endif; ?>
     </main>
 
-    <?php if (file_exists('footer.php')) include 'footer.php'; ?>
+    <!-- ==================== ANDROID / MOBILE FLOATING PILL BOTTOM NAV ==================== -->
+    <nav aria-label="Navigasi Bawah Mobile" class="md:hidden fixed bottom-2.5 inset-x-3 z-40 rounded-2xl bg-slate-900/95 backdrop-blur-xl border border-white/10 shadow-2xl" style="margin-bottom: env(safe-area-inset-bottom, 0px);">
+        <div class="grid grid-cols-4 h-14 text-[10px] font-bold">
+            <a href="index.php" class="flex flex-col items-center justify-center gap-1 text-slate-400 active:scale-95 transition-transform">
+                <span class="w-7 h-7 rounded-xl flex items-center justify-center">
+                    <i class="fa-solid fa-house text-sm"></i>
+                </span>
+                <span>Beranda</span>
+            </a>
+            <a href="ongoing.php" class="flex flex-col items-center justify-center gap-1 text-slate-400 active:scale-95 transition-transform">
+                <span class="w-7 h-7 rounded-xl flex items-center justify-center">
+                    <i class="fa-solid fa-bolt text-sm"></i>
+                </span>
+                <span>Ongoing</span>
+            </a>
+            <a href="jadwal.php" class="flex flex-col items-center justify-center gap-1 text-[#a78bfa] active:scale-95 transition-transform">
+                <span class="w-7 h-7 rounded-xl flex items-center justify-center bg-[#7c3aed]/25">
+                    <i class="fa-solid fa-calendar-days text-sm"></i>
+                </span>
+                <span>Jadwal</span>
+            </a>
+            <?php if ($isLoggedIn): ?>
+                <a href="profile.php" class="flex flex-col items-center justify-center gap-1 text-slate-400 active:scale-95 transition-transform">
+                    <span class="w-7 h-7 rounded-xl flex items-center justify-center">
+                        <i class="fa-solid fa-user text-sm"></i>
+                    </span>
+                    <span>Profil</span>
+                </a>
+            <?php else: ?>
+                <a href="login.php" class="flex flex-col items-center justify-center gap-1 text-slate-400 active:scale-95 transition-transform">
+                    <span class="w-7 h-7 rounded-xl flex items-center justify-center">
+                        <i class="fa-solid fa-right-to-bracket text-sm"></i>
+                    </span>
+                    <span>Masuk</span>
+                </a>
+            <?php endif; ?>
+        </div>
+    </nav>
 
     <script>
         // Switch Hari
@@ -179,9 +296,10 @@ $firstDay = $days[0] ?? '';
                 p.classList.toggle('hidden', p.dataset.schedulePanel !== day);
             });
             document.querySelectorAll('.schedule-tab').forEach(t => {
-                t.className = 'schedule-tab px-5 py-2.5 rounded-xl text-xs font-extrabold whitespace-nowrap transition-all cursor-pointer bg-white dark:bg-cardBg text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:border-primaryNeon';
+                t.className = 'schedule-tab px-4 sm:px-5 py-2 sm:py-2.5 rounded-2xl text-xs font-extrabold whitespace-nowrap transition-all cursor-pointer flex-shrink-0 bg-white dark:bg-cardBg text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 hover:border-[#7c3aed] active:scale-95';
             });
-            btn.className = 'schedule-tab px-5 py-2.5 rounded-xl text-xs font-extrabold whitespace-nowrap transition-all cursor-pointer bg-gradient-to-r from-primaryNeon to-accentNeon text-white shadow-lg shadow-primaryNeon/25';
+            btn.className = 'schedule-tab btn-ref-purple px-4 sm:px-5 py-2 sm:py-2.5 rounded-2xl text-xs font-extrabold whitespace-nowrap transition-all cursor-pointer flex-shrink-0';
+            btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
         }
 
         // Toggle Dark / Light Mode

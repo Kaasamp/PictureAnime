@@ -1,5 +1,6 @@
 <?php
-session_start();
+require_once __DIR__ . '/session_config.php';
+require_once 'otp_helper.php';
 
 // Jika sudah login, langsung arahkan sesuai role
 if (isset($_SESSION['login']) && $_SESSION['login'] === true) {
@@ -17,16 +18,21 @@ $conn = mysqli_connect($host, $user, $pass, $db);
 if (!$conn) {
     die("Koneksi database gagal: " . mysqli_connect_error());
 }
+mysqli_set_charset($conn, "utf8mb4");
 
 $success_message = "";
 $redirect_url    = "index.php";
+
+if (isset($_GET['verified']) && $_GET['verified'] == '1') {
+    $verified_notice = "Akun berhasil diverifikasi! Silakan masuk dengan akun kamu.";
+}
 
 if (isset($_POST['login'])) {
     $username = trim($_POST['username']);
     $password = $_POST['password'];
 
-    $stmt = mysqli_prepare($conn, "SELECT * FROM users WHERE username = ?");
-    mysqli_stmt_bind_param($stmt, "s", $username);
+    $stmt = mysqli_prepare($conn, "SELECT * FROM users WHERE username = ? OR email = ? LIMIT 1");
+    mysqli_stmt_bind_param($stmt, "ss", $username, $username);
     mysqli_stmt_execute($stmt);
     $result = mysqli_stmt_get_result($stmt);
 
@@ -48,8 +54,25 @@ if (isset($_POST['login'])) {
         }
 
         if ($login_valid) {
+            // Jika akun belum verifikasi OTP, arahkan ke halaman verify_otp.php
+            if (isset($row['is_verified']) && (int)$row['is_verified'] === 0) {
+                $new_otp     = str_pad((string)random_int(0, 999999), 6, '0', STR_PAD_LEFT);
+                $new_expires = date('Y-m-d H:i:s', strtotime('+10 minutes'));
+                $upd_otp     = mysqli_prepare($conn, "UPDATE users SET otp_code = ?, otp_expires_at = ? WHERE id = ?");
+                mysqli_stmt_bind_param($upd_otp, "ssi", $new_otp, $new_expires, $row['id']);
+                mysqli_stmt_execute($upd_otp);
+
+                kirimOTP('gmail', $row['email'], $row['username'], $new_otp);
+
+                $_SESSION['pending_verify_id']     = (int)$row['id'];
+                $_SESSION['pending_verify_method'] = 'gmail';
+                header("Location: verify_otp.php");
+                exit;
+            }
+
             $_SESSION['login']    = true;
-            $_SESSION['user_id']  = $row['id']; // Menyimpan ID user untuk sistem iklan 30 menit & EXP
+            $_SESSION['user_id']  = $row['id'];
+            $_SESSION['id']       = $row['id'];
             $_SESSION['username'] = $row['username'];
             $_SESSION['role']     = $row['role'];
 
@@ -67,17 +90,17 @@ if (isset($_POST['login'])) {
 <html lang="id" class="dark">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Login - PicterAnime</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
+    <meta name="theme-color" content="#0b0f19">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <title>Masuk - PicterAnime</title>
     <link rel="icon" type="image/png" href="assets/img/PicterAnimeLogo.png">
 
     <!-- Anti-Kedip Theme Sync -->
     <script>
-        if (localStorage.getItem('theme') === 'light') {
-            document.documentElement.classList.remove('dark');
-        } else {
-            document.documentElement.classList.add('dark');
-        }
+        document.documentElement.classList.toggle('dark', localStorage.getItem('theme') !== 'light');
     </script>
 
     <script src="https://cdn.tailwindcss.com"></script>
@@ -91,7 +114,7 @@ if (isset($_POST['login'])) {
                         darkBg: '#0b0f19',
                         cardBg: '#131b2e',
                         primaryNeon: '#8b5cf6',
-                        accentNeon: '#ec4899',
+                        accentNeon: '#8b5cf6',
                     },
                     keyframes: {
                         shake: {
@@ -115,30 +138,113 @@ if (isset($_POST['login'])) {
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
 
     <style>
-        body { font-family: 'Inter', sans-serif; }
+        html { scroll-behavior: smooth; -webkit-tap-highlight-color: transparent; }
+        body {
+            font-family: 'Inter', sans-serif;
+            overscroll-behavior-y: contain;
+            touch-action: manipulation;
+        }
+        button, a { -webkit-tap-highlight-color: transparent; user-select: none; }
         .bg-grid-pattern {
-            background-image: radial-gradient(rgba(139, 92, 246, 0.15) 1px, transparent 1px);
+            background-image: radial-gradient(rgba(139, 92, 246, 0.14) 1px, transparent 1px);
             background-size: 24px 24px;
         }
 
-        /* ==================== ULTRA SMOOTH ANIMATION SUITE ==================== */
+        /* ==================== PURE CSS INSTANT LOADER & CURTAIN ==================== */
+        #pageLoader {
+            position: fixed;
+            inset: 0;
+            z-index: 9999;
+            background: #0b0f19;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            transition: opacity 0.35s ease, visibility 0.35s ease;
+        }
+        #pageLoader.loader-done {
+            opacity: 0;
+            visibility: hidden;
+            pointer-events: none;
+        }
+        #pageTransitionCurtain {
+            position: fixed;
+            inset: 0;
+            z-index: 9998;
+            background: linear-gradient(180deg, #0b0f19 0%, #17122b 100%);
+            border-bottom: 2px solid #8b5cf6;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            transform-origin: top;
+            transform: scaleY(0);
+            pointer-events: none;
+            transition: transform 0.36s cubic-bezier(0.77, 0, 0.175, 1);
+        }
+        #pageTransitionCurtain.is-entering {
+            transform-origin: bottom;
+            transform: scaleY(1);
+        }
+        .pure-ring-wrap {
+            position: relative;
+            width: 72px;
+            height: 72px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin-bottom: 16px;
+        }
+        .pure-ring-outer {
+            position: absolute;
+            inset: 0;
+            border-radius: 50%;
+            border: 3px solid rgba(139, 92, 246, 0.18);
+            border-top-color: #8b5cf6;
+            animation: pureSpin 0.85s linear infinite;
+        }
+        .pure-ring-inner {
+            position: absolute;
+            inset: 10px;
+            border-radius: 50%;
+            border: 3px solid transparent;
+            border-bottom-color: #a78bfa;
+            animation: pureSpin 1.2s linear infinite reverse;
+        }
+        .pure-play-core {
+            width: 34px;
+            height: 34px;
+            border-radius: 50%;
+            background: #8b5cf6;
+            box-shadow: 0 0 20px rgba(139, 92, 246, 0.65);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .pure-play-triangle {
+            width: 0;
+            height: 0;
+            margin-left: 3px;
+            border-top: 6px solid transparent;
+            border-bottom: 6px solid transparent;
+            border-left: 10px solid #ffffff;
+        }
+        @keyframes pureSpin { to { transform: rotate(360deg); } }
+        @keyframes loaderBar {
+            0% { width: 0%; transform: translateX(-20%); }
+            50% { width: 75%; }
+            100% { width: 100%; transform: translateX(0%); }
+        }
+        .animate-loader-bar { animation: loaderBar 1.2s ease-in-out infinite; }
+
+        /* ==================== ANIMASI UI ==================== */
         @keyframes topBarDrop {
             0% { opacity: 0; transform: translateY(-20px); }
             100% { opacity: 1; transform: translateY(0); }
         }
         @keyframes cardEntrance {
-            0% { opacity: 0; transform: translateY(26px) scale(0.97); }
+            0% { opacity: 0; transform: translateY(24px) scale(0.975); }
             100% { opacity: 1; transform: translateY(0) scale(1); }
-        }
-        @keyframes btnShimmer {
-            0% { background-position: 0% 50%; }
-            50% { background-position: 100% 50%; }
-            100% { background-position: 0% 50%; }
-        }
-        @keyframes textGradientFlow {
-            0% { background-position: 0% 50%; }
-            50% { background-position: 100% 50%; }
-            100% { background-position: 0% 50%; }
         }
         @keyframes sparkFloat {
             0% { transform: translateY(100vh) scale(0) rotate(0deg); opacity: 0; }
@@ -160,47 +266,12 @@ if (isset($_POST['login'])) {
             100% { transform: rotate(360deg) scale(1); }
         }
 
-        #scrollProgressBar {
-            position: fixed;
-            top: 0;
-            left: 0;
-            height: 3px;
-            width: 0%;
-            z-index: 999;
-            background: linear-gradient(90deg, #8b5cf6, #ec4899, #38bdf8, #8b5cf6);
-            background-size: 300% 100%;
-            animation: textGradientFlow 4s linear infinite;
-            box-shadow: 0 0 12px rgba(139, 92, 246, 0.7);
-            pointer-events: none;
-            transition: width 0.08s linear;
-        }
-
-        .top-nav-anim {
-            animation: topBarDrop 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
-        }
-
-        .login-card-anim {
-            animation: cardEntrance 0.7s cubic-bezier(0.22, 1, 0.36, 1) both;
-        }
-
-        .gradient-btn-anim {
-            background-size: 220% 220%;
-            animation: btnShimmer 3.8s ease infinite;
-        }
-
+        .top-nav-anim { animation: topBarDrop 0.6s cubic-bezier(0.22, 1, 0.36, 1) both; }
+        .login-card-anim { animation: cardEntrance 0.65s cubic-bezier(0.22, 1, 0.36, 1) both; }
         .bg-orb-1 { animation: orbDrift1 15s ease-in-out infinite; }
         .bg-orb-2 { animation: orbDrift2 19s ease-in-out infinite; }
-
-        .spark-dot {
-            position: absolute;
-            border-radius: 9999px;
-            pointer-events: none;
-            animation: sparkFloat linear infinite;
-        }
-
-        .theme-spin {
-            animation: themeSpin 0.5s cubic-bezier(0.34, 1.56, 0.64, 1);
-        }
+        .spark-dot { position: absolute; border-radius: 9999px; pointer-events: none; animation: sparkFloat linear infinite; }
+        .theme-spin { animation: themeSpin 0.5s cubic-bezier(0.34, 1.56, 0.64, 1); }
 
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after {
@@ -209,42 +280,91 @@ if (isset($_POST['login'])) {
                 transition-duration: 0.01ms !important;
             }
         }
+
+        /* ==================== ANDROID APK NATIVE MOBILE UI ==================== */
+        @media (max-width: 767px) {
+            body {
+                padding-top: calc(64px + env(safe-area-inset-top, 0px));
+                padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+            }
+            .top-nav-anim {
+                top: 0 !important;
+                left: 0 !important;
+                right: 0 !important;
+                padding: calc(10px + env(safe-area-inset-top, 0px)) 14px 10px 14px;
+                background: rgba(11, 15, 25, 0.92);
+                backdrop-filter: blur(18px);
+                -webkit-backdrop-filter: blur(18px);
+                border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+            }
+            .spark-dot { display: none !important; }
+        }
     </style>
 
     <?php if (!empty($success_message)) : ?>
         <script>
             setTimeout(function() {
                 window.location.href = "<?= $redirect_url; ?>";
-            }, 1200);
+            }, 1100);
         </script>
     <?php endif; ?>
 </head>
-<body class="bg-slate-50 dark:bg-darkBg text-slate-900 dark:text-slate-100 min-h-screen flex items-center justify-center p-4 sm:p-6 relative overflow-hidden bg-grid-pattern selection:bg-primaryNeon selection:text-white transition-colors duration-300">
+<body class="bg-slate-50 dark:bg-darkBg text-slate-900 dark:text-slate-100 min-h-[100dvh] flex flex-col justify-center px-3.5 sm:p-6 relative overflow-x-hidden bg-grid-pattern selection:bg-[#8b5cf6] selection:text-white transition-colors duration-300">
 
-    <!-- ==================== TOP SCROLL PROGRESS BAR ==================== -->
-    <div id="scrollProgressBar" aria-hidden="true"></div>
+    <!-- ==================== 1. SMOOTH PAGE TRANSITION CURTAIN ==================== -->
+    <div id="pageTransitionCurtain" aria-hidden="true">
+        <div class="pure-ring-wrap">
+            <div class="pure-ring-outer"></div>
+            <div class="pure-ring-inner"></div>
+            <div class="pure-play-core">
+                <div class="pure-play-triangle"></div>
+            </div>
+        </div>
+        <span style="color:#f8fafc;font-size:12px;font-weight:800;letter-spacing:2px;text-transform:uppercase;">
+            Memuat <span style="color:#8b5cf6;">Halaman...</span>
+        </span>
+    </div>
+
+    <!-- ==================== 2. PURE CSS INSTANT PAGE LOADER ==================== -->
+    <div id="pageLoader">
+        <div class="pure-ring-wrap">
+            <div class="pure-ring-outer"></div>
+            <div class="pure-ring-inner"></div>
+            <div class="pure-play-core">
+                <div class="pure-play-triangle"></div>
+            </div>
+        </div>
+        <p style="color:#f8fafc;font-size:13px;font-weight:800;letter-spacing:2px;text-transform:uppercase;margin-bottom:10px;">
+            Picter <span style="color:#8b5cf6;">Anime</span>
+        </p>
+        <div style="width:150px;height:4px;background:#1e293b;border-radius:999px;overflow:hidden;">
+            <div class="animate-loader-bar" style="height:100%;background:#8b5cf6;border-radius:999px;"></div>
+        </div>
+    </div>
 
     <!-- Ambient Glow, Sparks & Interactive Cursor Spotlight -->
     <div id="ambientParticles" class="fixed inset-0 pointer-events-none overflow-hidden z-0" aria-hidden="true">
-        <div id="cursorGlow" class="pointer-events-none fixed w-[500px] h-[500px] rounded-full bg-primaryNeon/15 blur-[120px] -translate-x-1/2 -translate-y-1/2 transition-transform duration-75 hidden md:block"></div>
-        <div class="bg-orb-1 fixed -top-32 -left-32 w-96 h-96 bg-primaryNeon/20 rounded-full blur-3xl pointer-events-none"></div>
-        <div class="bg-orb-2 fixed -bottom-32 -right-32 w-96 h-96 bg-accentNeon/20 rounded-full blur-3xl pointer-events-none"></div>
+        <div id="cursorGlow" class="pointer-events-none fixed w-[500px] h-[500px] rounded-full bg-[#8b5cf6]/15 blur-[120px] -translate-x-1/2 -translate-y-1/2 transition-transform duration-75 hidden md:block"></div>
+        <div class="bg-orb-1 fixed -top-32 -left-32 w-96 h-96 bg-[#8b5cf6]/20 rounded-full blur-3xl pointer-events-none"></div>
+        <div class="bg-orb-2 fixed -bottom-32 -right-32 w-96 h-96 bg-[#8b5cf6]/15 rounded-full blur-3xl pointer-events-none"></div>
     </div>
 
-    <!-- Top Navigation Bar -->
-    <div class="top-nav-anim fixed top-5 left-5 right-5 flex items-center justify-between z-20 max-w-6xl mx-auto">
-        <a href="index.php" class="group inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/80 dark:bg-cardBg/80 backdrop-blur-md border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:border-primaryNeon hover:text-primaryNeon hover:-translate-x-0.5 active:scale-95 transition-all shadow-sm">
+    <!-- Top Navigation / Android App Bar -->
+    <div class="top-nav-anim fixed md:top-5 md:left-5 md:right-5 flex items-center justify-between z-30 max-w-6xl mx-auto">
+        <a href="index.php" class="group inline-flex items-center gap-2 px-3.5 py-2 rounded-xl md:rounded-full bg-slate-800/80 md:bg-white/80 md:dark:bg-cardBg/80 backdrop-blur-md border border-slate-700/80 md:border-slate-200 md:dark:border-slate-800 text-xs font-bold text-slate-100 md:text-slate-600 md:dark:text-slate-300 hover:border-[#8b5cf6] hover:text-[#8b5cf6] active:scale-95 transition-all shadow-sm">
             <i class="fa-solid fa-arrow-left transition-transform duration-300 group-hover:-translate-x-1"></i>
-            <span>Kembali ke Beranda</span>
+            <span>Beranda</span>
         </a>
 
-        <button id="themeToggle" type="button" class="w-9 h-9 rounded-full bg-white/80 dark:bg-cardBg/80 backdrop-blur-md border border-slate-200 dark:border-slate-800 flex items-center justify-center text-slate-600 dark:text-amber-400 hover:border-primaryNeon hover:scale-105 active:scale-95 transition-all shadow-sm" title="Ganti Tema">
+        <span class="md:hidden text-xs font-extrabold tracking-wide text-white">Akun PicterAnime</span>
+
+        <button id="themeToggle" type="button" class="w-9 h-9 rounded-xl md:rounded-full bg-slate-800/80 md:bg-white/80 md:dark:bg-cardBg/80 backdrop-blur-md border border-slate-700/80 md:border-slate-200 md:dark:border-slate-800 flex items-center justify-center text-amber-400 md:text-slate-600 md:dark:text-amber-400 hover:border-[#8b5cf6] active:scale-95 transition-all shadow-sm" title="Ganti Tema">
             <i id="themeIcon" class="fa-solid fa-sun text-xs"></i>
         </button>
     </div>
 
     <!-- Main Container (Split Card) -->
-    <div class="login-card-anim w-full max-w-4xl grid grid-cols-1 lg:grid-cols-12 bg-white/90 dark:bg-cardBg/90 backdrop-blur-2xl border border-slate-200/80 dark:border-slate-800/80 hover:border-primaryNeon/40 rounded-3xl shadow-2xl overflow-hidden relative z-10 transition-colors duration-300 <?= isset($error) ? 'animate-shake' : ''; ?>">
+    <div class="login-card-anim w-full max-w-4xl mx-auto grid grid-cols-1 lg:grid-cols-12 bg-white/95 dark:bg-cardBg/95 backdrop-blur-2xl border border-slate-200/80 dark:border-slate-800/80 hover:border-[#8b5cf6]/40 rounded-3xl shadow-2xl overflow-hidden relative z-10 my-2 md:my-6 transition-colors duration-300 <?= isset($error) ? 'animate-shake' : ''; ?>">
 
         <!-- Sisi Kiri: Showcase Fitur & Identitas (Desktop) -->
         <div class="hidden lg:flex lg:col-span-5 relative bg-gradient-to-br from-slate-900 via-[#161e35] to-slate-950 p-8 flex-col justify-between text-white overflow-hidden border-r border-slate-800">
@@ -253,7 +373,7 @@ if (isset($_POST['login'])) {
 
             <div class="relative z-10">
                 <img src="assets/img/PicterAnimeLogo.png" alt="PicterAnime" class="h-14 w-auto object-contain mb-6 animate-float drop-shadow-[0_0_14px_rgba(139,92,246,0.45)]">
-                <span class="inline-block px-3 py-1 rounded-full bg-primaryNeon/20 border border-primaryNeon/40 text-primaryNeon text-[10px] font-bold uppercase tracking-wider mb-3">
+                <span class="inline-block px-3 py-1 rounded-full bg-[#8b5cf6]/20 border border-[#8b5cf6]/40 text-[#8b5cf6] text-[10px] font-bold uppercase tracking-wider mb-3">
                     PicterAnime Member
                 </span>
                 <h2 class="text-2xl font-extrabold leading-snug">
@@ -267,13 +387,13 @@ if (isset($_POST['login'])) {
             <!-- Mini Feature Badges -->
             <div class="relative z-10 space-y-2.5 pt-6 border-t border-slate-800/80">
                 <div class="group flex items-center gap-3 text-xs text-slate-300 hover:text-white transition-colors">
-                    <div class="w-7 h-7 rounded-lg bg-primaryNeon/20 text-primaryNeon flex items-center justify-center flex-shrink-0 transition-transform duration-300 group-hover:scale-110">
+                    <div class="w-7 h-7 rounded-lg bg-[#8b5cf6]/20 text-[#8b5cf6] flex items-center justify-center flex-shrink-0 transition-transform duration-300 group-hover:scale-110">
                         <i class="fa-solid fa-bolt"></i>
                     </div>
                     <span>Dapatkan <strong>+25 EXP</strong> setiap menonton</span>
                 </div>
                 <div class="group flex items-center gap-3 text-xs text-slate-300 hover:text-white transition-colors">
-                    <div class="w-7 h-7 rounded-lg bg-accentNeon/20 text-accentNeon flex items-center justify-center flex-shrink-0 transition-transform duration-300 group-hover:scale-110">
+                    <div class="w-7 h-7 rounded-lg bg-[#8b5cf6]/20 text-[#8b5cf6] flex items-center justify-center flex-shrink-0 transition-transform duration-300 group-hover:scale-110">
                         <i class="fa-solid fa-clock-rotate-left"></i>
                     </div>
                     <span>Lanjutkan menit terakhir secara otomatis</span>
@@ -282,10 +402,10 @@ if (isset($_POST['login'])) {
         </div>
 
         <!-- Sisi Kanan: Form Login Interaktif -->
-        <div class="lg:col-span-7 p-7 sm:p-10 flex flex-col justify-center">
-            <div class="text-center lg:text-left mb-7">
-                <img src="assets/img/PicterAnimeLogo.png" alt="PicterAnime" class="h-12 mx-auto lg:hidden mb-3 object-contain animate-float">
-                <h1 class="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
+        <div class="lg:col-span-7 p-5 sm:p-8 md:p-10 flex flex-col justify-center">
+            <div class="text-center lg:text-left mb-5 sm:mb-6">
+                <img src="assets/img/PicterAnimeLogo.png" alt="PicterAnime" class="h-14 mx-auto lg:hidden mb-2.5 object-contain animate-float">
+                <h1 class="text-xl sm:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
                     Selamat Datang
                 </h1>
                 <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1">
@@ -293,42 +413,48 @@ if (isset($_POST['login'])) {
                 </p>
             </div>
 
+            <!-- Notifikasi Verifikasi OTP Berhasil -->
+            <?php if (!empty($verified_notice)) : ?>
+                <div class="mb-4 text-xs text-emerald-500 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 p-3.5 rounded-2xl font-bold flex items-center gap-2.5">
+                    <i class="fa-solid fa-circle-check text-sm flex-shrink-0"></i>
+                    <span><?= htmlspecialchars($verified_notice); ?></span>
+                </div>
+            <?php endif; ?>
+
             <!-- Notifikasi Sukses Login -->
             <?php if (!empty($success_message)) : ?>
-                <div class="mb-5 text-xs text-emerald-500 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 p-3.5 rounded-2xl font-bold flex items-center justify-center gap-2.5 animate-pulse">
+                <div class="mb-4 text-xs text-emerald-500 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 p-3.5 rounded-2xl font-bold flex items-center justify-center gap-2.5 animate-pulse">
                     <i class="fa-solid fa-circle-notch fa-spin text-sm"></i>
                     <span><?= htmlspecialchars($success_message); ?></span>
                 </div>
             <?php endif; ?>
 
-            <!-- Notifikasi Error Login -->
-            <?php if (isset($error)) : ?>
-                <div class="mb-5 text-xs text-red-500 dark:text-red-400 bg-red-500/10 border border-red-500/20 p-3.5 rounded-2xl flex items-center gap-2.5 font-medium">
-                    <i class="fa-solid fa-circle-exclamation text-sm flex-shrink-0 animate-bounce"></i>
-                    <span><?= htmlspecialchars($error); ?></span>
-                </div>
-            <?php endif; ?>
+            <!-- Notifikasi Error Login / Google Auth -->
+            <div id="clientErrorBox" class="<?= isset($error) ? '' : 'hidden'; ?> mb-4 text-xs text-red-500 dark:text-red-400 bg-red-500/10 border border-red-500/20 p-3.5 rounded-2xl flex items-center gap-2.5 font-medium">
+                <i class="fa-solid fa-circle-exclamation text-sm flex-shrink-0 animate-bounce"></i>
+                <span id="clientErrorText"><?= htmlspecialchars($error ?? ''); ?></span>
+            </div>
 
-            <form id="loginForm" action="" method="POST" class="space-y-5">
-                <!-- Username -->
+            <form id="loginForm" action="" method="POST" class="space-y-4">
+                <!-- Username / Email -->
                 <div>
-                    <label for="usernameInput" class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-2">
-                        Username
+                    <label for="usernameInput" class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider mb-1.5">
+                        Username atau Email
                     </label>
                     <div class="relative group">
-                        <span class="absolute inset-y-0 left-0 pl-4 flex items-center text-slate-400 group-focus-within:text-primaryNeon group-focus-within:scale-110 transition-all">
+                        <span class="absolute inset-y-0 left-0 pl-4 flex items-center text-slate-400 group-focus-within:text-[#8b5cf6] transition-all">
                             <i class="fa-solid fa-user text-xs"></i>
                         </span>
-                        <input type="text" id="usernameInput" name="username" required autofocus
+                        <input type="text" id="usernameInput" name="username" required autocomplete="username" autocapitalize="none"
                             value="<?= htmlspecialchars($_POST['username'] ?? ''); ?>"
-                            placeholder="Masukkan username..."
-                            class="w-full bg-slate-100/80 dark:bg-darkBg border border-slate-300 dark:border-slate-700/80 rounded-xl py-3.5 pl-11 pr-4 text-sm text-slate-900 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-primaryNeon focus:ring-4 focus:ring-primaryNeon/15 transition-all">
+                            placeholder="Masukkan username atau email..."
+                            class="w-full min-h-[48px] bg-slate-100/80 dark:bg-darkBg border border-slate-300 dark:border-slate-700/80 rounded-2xl md:rounded-xl py-3 pl-11 pr-4 text-base sm:text-sm text-slate-900 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-[#8b5cf6] focus:ring-4 focus:ring-[#8b5cf6]/15 transition-all">
                     </div>
                 </div>
 
                 <!-- Password -->
                 <div>
-                    <div class="flex items-center justify-between mb-2">
+                    <div class="flex items-center justify-between mb-1.5">
                         <label for="passwordInput" class="block text-[11px] font-bold text-slate-600 dark:text-slate-300 uppercase tracking-wider">
                             Password
                         </label>
@@ -337,48 +463,150 @@ if (isset($_POST['login'])) {
                         </span>
                     </div>
                     <div class="relative group">
-                        <span class="absolute inset-y-0 left-0 pl-4 flex items-center text-slate-400 group-focus-within:text-primaryNeon group-focus-within:scale-110 transition-all">
+                        <span class="absolute inset-y-0 left-0 pl-4 flex items-center text-slate-400 group-focus-within:text-[#8b5cf6] transition-all">
                             <i class="fa-solid fa-lock text-xs"></i>
                         </span>
-                        <input type="password" id="passwordInput" name="password" required
+                        <input type="password" id="passwordInput" name="password" required autocomplete="current-password"
                             placeholder="Masukkan password..."
-                            class="w-full bg-slate-100/80 dark:bg-darkBg border border-slate-300 dark:border-slate-700/80 rounded-xl py-3.5 pl-11 pr-11 text-sm text-slate-900 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-primaryNeon focus:ring-4 focus:ring-primaryNeon/15 transition-all">
-                        <button type="button" id="togglePassBtn" class="absolute inset-y-0 right-0 pr-4 flex items-center text-slate-400 hover:text-primaryNeon hover:scale-110 active:scale-95 transition-all" title="Lihat / Sembunyikan Password">
-                            <i id="eyeIcon" class="fa-solid fa-eye text-xs"></i>
+                            class="w-full min-h-[48px] bg-slate-100/80 dark:bg-darkBg border border-slate-300 dark:border-slate-700/80 rounded-2xl md:rounded-xl py-3 pl-11 pr-12 text-base sm:text-sm text-slate-900 dark:text-slate-200 placeholder-slate-400 dark:placeholder-slate-500 focus:outline-none focus:border-[#8b5cf6] focus:ring-4 focus:ring-[#8b5cf6]/15 transition-all">
+                        <button type="button" id="togglePassBtn" aria-label="Lihat Password" class="absolute inset-y-0 right-0 w-12 flex items-center justify-center text-slate-400 hover:text-[#8b5cf6] active:scale-90 transition-all">
+                            <i id="eyeIcon" class="fa-solid fa-eye text-sm"></i>
                         </button>
                     </div>
                 </div>
 
                 <!-- Tombol Submit -->
-                <div class="pt-2">
+                <div class="pt-1">
                     <button type="submit" id="submitBtn" name="login"
-                        class="w-full py-3.5 bg-gradient-to-r from-primaryNeon to-accentNeon gradient-btn-anim text-white font-bold text-sm rounded-xl shadow-lg shadow-primaryNeon/25 hover:opacity-95 hover:scale-[1.01] active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer">
-                        <span id="btnText">Masuk</span>
+                        class="w-full min-h-[48px] py-3.5 bg-[#8b5cf6] hover:bg-[#7c3aed] text-white font-extrabold text-sm rounded-2xl md:rounded-xl shadow-lg shadow-[#8b5cf6]/30 active:scale-[0.98] transition-all flex items-center justify-center gap-2 cursor-pointer">
+                        <span id="btnText">Masuk Sekarang</span>
                         <i id="btnIcon" class="fa-solid fa-right-to-bracket text-xs transition-transform"></i>
                     </button>
                 </div>
             </form>
 
-            <p class="text-xs text-slate-500 dark:text-slate-400 text-center mt-7 pt-5 border-t border-slate-200/80 dark:border-slate-800">
-                Belum punya akun? <a href="register.php" class="text-primaryNeon dark:text-purple-400 font-bold hover:underline ml-1 transition-colors">Daftar di sini</a>
+            <!-- Pembatas & Masuk dengan Google + OTP -->
+            <div class="relative my-5">
+                <div class="absolute inset-0 flex items-center">
+                    <div class="w-full border-t border-slate-200 dark:border-slate-800"></div>
+                </div>
+                <div class="relative flex justify-center text-[11px]">
+                    <span class="px-3 bg-white dark:bg-cardBg text-slate-400 font-medium">atau masuk dengan Google (OTP Gmail)</span>
+                </div>
+            </div>
+
+            <script src="https://accounts.google.com/gsi/client" async defer></script>
+            <div id="googleAuthContainer" class="flex flex-col items-center justify-center min-h-[44px]">
+                <div id="g_id_onload"
+                     data-client_id="1030724550963-9hmpg21qu1fa1t2dg642nkibgabtm0gj.apps.googleusercontent.com"
+                     data-context="signin"
+                     data-ux_mode="popup"
+                     data-callback="handleGoogleAuth"
+                     data-auto_prompt="false">
+                </div>
+                <div class="g_id_signin"
+                     data-type="standard"
+                     data-shape="pill"
+                     data-theme="filled_black"
+                     data-text="signin_with"
+                     data-size="large"
+                     data-logo_alignment="left">
+                </div>
+            </div>
+
+            <p class="text-xs text-slate-500 dark:text-slate-400 text-center mt-6 pt-4 border-t border-slate-200/80 dark:border-slate-800">
+                Belum punya akun? <a href="register.php" class="text-[#8b5cf6] font-extrabold hover:underline ml-1 transition-colors">Daftar di sini</a>
             </p>
         </div>
     </div>
 
     <script>
-        // ==================== SCROLL PROGRESS & FLOATING SPARKS ====================
+        // ==================== FAST PAGE LOADER (ANTI BLANK) ====================
+        (function () {
+            const loader = document.getElementById('pageLoader');
+            if (!loader) return;
+
+            function hideLoader() {
+                if (loader.dataset.hidden) return;
+                loader.dataset.hidden = '1';
+                loader.classList.add('loader-done');
+                setTimeout(() => loader.remove(), 400);
+            }
+
+            if (document.readyState === 'interactive' || document.readyState === 'complete') {
+                setTimeout(hideLoader, 150);
+            } else {
+                document.addEventListener('DOMContentLoaded', () => setTimeout(hideLoader, 150));
+            }
+            setTimeout(hideLoader, 1200);
+        })();
+
+        // Helper tampilkan error tanpa alert() browser
+        function showClientError(msg) {
+            const box  = document.getElementById('clientErrorBox');
+            const text = document.getElementById('clientErrorText');
+            if (box && text) {
+                text.textContent = msg;
+                box.classList.remove('hidden');
+            }
+        }
+
+        // ==================== GOOGLE OAUTH + OTP HANDLER ====================
+        function handleGoogleAuth(response) {
+            const container = document.getElementById('googleAuthContainer');
+            const originalHtml = container ? container.innerHTML : '';
+            if (container) {
+                container.innerHTML = '<div class="py-2 text-xs font-bold text-[#8b5cf6] flex items-center gap-2"><i class="fa-solid fa-circle-notch fa-spin"></i> Mengirim kode OTP ke Gmail Anda...</div>';
+            }
+
+            const formData = new FormData();
+            formData.append('credential', response.credential);
+
+            fetch('google_callback.php', {
+                method: 'POST',
+                body: formData
+            })
+            .then(res => res.json())
+            .then(data => {
+                if (data.status === 'otp_required') {
+                    window.location.href = data.redirect;
+                } else {
+                    if (container) container.innerHTML = originalHtml;
+                    showClientError(data.message || 'Autentikasi Google gagal.');
+                }
+            })
+            .catch(() => {
+                if (container) container.innerHTML = originalHtml;
+                showClientError('Terjadi kesalahan jaringan saat menghubungkan ke Google.');
+            });
+        }
+
+        // ==================== TRANSITION CURTAIN & SPARKS ====================
         document.addEventListener('DOMContentLoaded', () => {
-            const progressBar = document.getElementById('scrollProgressBar');
-            window.addEventListener('scroll', () => {
-                if (!progressBar) return;
-                const docHeight = document.documentElement.scrollHeight - window.innerHeight;
-                const scrolled = docHeight > 0 ? (window.scrollY / docHeight) * 100 : 0;
-                progressBar.style.width = scrolled + '%';
-            }, { passive: true });
+            const curtain = document.getElementById('pageTransitionCurtain');
+            if (curtain) {
+                document.querySelectorAll('a[href]').forEach(link => {
+                    const href = link.getAttribute('href');
+                    if (!href || href.startsWith('#') || href.startsWith('javascript:') || link.target === '_blank') return;
+
+                    link.addEventListener('click', (e) => {
+                        if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+                        e.preventDefault();
+                        curtain.classList.add('is-entering');
+                        setTimeout(() => {
+                            window.location.href = href;
+                        }, 330);
+                    });
+                });
+
+                window.addEventListener('pageshow', (e) => {
+                    if (e.persisted) curtain.classList.remove('is-entering');
+                });
+            }
 
             const particleContainer = document.getElementById('ambientParticles');
-            if (particleContainer && window.innerWidth >= 640) {
-                const colors = ['rgba(139,92,246,0.55)', 'rgba(236,72,153,0.55)', 'rgba(56,189,248,0.45)', 'rgba(251,191,36,0.45)'];
+            if (particleContainer && window.innerWidth >= 768) {
+                const colors = ['rgba(139,92,246,0.55)', 'rgba(167,139,250,0.5)', 'rgba(56,189,248,0.45)', 'rgba(251,191,36,0.45)'];
                 for (let i = 0; i < 12; i++) {
                     const dot = document.createElement('span');
                     const size = Math.floor(Math.random() * 5) + 3;
@@ -395,10 +623,10 @@ if (isset($_POST['login'])) {
             }
         });
 
-        // 1. Efek Cahaya Mengikuti Kursor
+        // 1. Efek Cahaya Mengikuti Kursor (Desktop)
         const cursorGlow = document.getElementById('cursorGlow');
         document.addEventListener('mousemove', (e) => {
-            if (cursorGlow) {
+            if (cursorGlow && window.innerWidth >= 768) {
                 cursorGlow.style.left = e.clientX + 'px';
                 cursorGlow.style.top = e.clientY + 'px';
             }
@@ -409,7 +637,7 @@ if (isset($_POST['login'])) {
         const passwordInput = document.getElementById('passwordInput');
         const eyeIcon       = document.getElementById('eyeIcon');
 
-        togglePassBtn.addEventListener('click', () => {
+        togglePassBtn?.addEventListener('click', () => {
             const isHidden = passwordInput.type === 'password';
             passwordInput.type = isHidden ? 'text' : 'password';
             eyeIcon.classList.toggle('fa-eye', !isHidden);
@@ -421,11 +649,11 @@ if (isset($_POST['login'])) {
 
         // 3. Deteksi CapsLock Otomatis
         const capsWarning = document.getElementById('capsWarning');
-        passwordInput.addEventListener('keyup', (e) => {
+        passwordInput?.addEventListener('keyup', (e) => {
             if (e.getModifierState && e.getModifierState('CapsLock')) {
-                capsWarning.classList.remove('hidden');
+                capsWarning?.classList.remove('hidden');
             } else {
-                capsWarning.classList.add('hidden');
+                capsWarning?.classList.add('hidden');
             }
         });
 
@@ -435,7 +663,7 @@ if (isset($_POST['login'])) {
         const btnText   = document.getElementById('btnText');
         const btnIcon   = document.getElementById('btnIcon');
 
-        loginForm.addEventListener('submit', () => {
+        loginForm?.addEventListener('submit', () => {
             setTimeout(() => {
                 submitBtn.classList.add('opacity-80', 'pointer-events-none');
                 btnText.textContent = 'Memproses...';
@@ -449,15 +677,13 @@ if (isset($_POST['login'])) {
         const htmlEl      = document.documentElement;
 
         function syncIcon() {
-            if (htmlEl.classList.contains('dark')) {
-                themeIcon.classList.replace('fa-moon', 'fa-sun');
-            } else {
-                themeIcon.classList.replace('fa-sun', 'fa-moon');
-            }
+            const isDark = htmlEl.classList.contains('dark');
+            themeIcon.classList.toggle('fa-sun', isDark);
+            themeIcon.classList.toggle('fa-moon', !isDark);
         }
         syncIcon();
 
-        themeToggle.addEventListener('click', () => {
+        themeToggle?.addEventListener('click', () => {
             htmlEl.classList.toggle('dark');
             localStorage.setItem('theme', htmlEl.classList.contains('dark') ? 'dark' : 'light');
             syncIcon();

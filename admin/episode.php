@@ -1,5 +1,5 @@
 <?php
-session_start();
+require_once dirname(__DIR__) . '/session_config.php';
 if (!isset($_SESSION['login']) || $_SESSION['role'] != 'admin') {
     header("Location: ../login.php");
     exit;

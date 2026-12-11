@@ -1,8 +1,6 @@
 <?php
 // check_access.php
-if (session_status() === PHP_SESSION_NONE) {
-    session_start();
-}
+require_once __DIR__ . '/session_config.php';
 
 function checkUserAdAccess($conn, $anime_id, $episode_number) {
     $user_id = $_SESSION['user_id'] ?? $_SESSION['id'] ?? null;

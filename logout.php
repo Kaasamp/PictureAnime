@@ -1,14 +1,13 @@
 <?php
-// Memulai sesi
-session_start();
+require_once __DIR__ . '/session_config.php';
 
-// Menghapus semua variabel sesi
-$_SESSION = array();
+$_SESSION = [];
 
-// Menghancurkan sesi
+if (isset($_COOKIE[session_name()])) {
+    setcookie(session_name(), '', time() - 3600, '/');
+}
+
 session_destroy();
 
-// Mengarahkan kembali ke halaman utama (index.php)
-header("Location: index.php");
+header("Location: login.php");
 exit;
-?>

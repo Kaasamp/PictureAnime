@@ -1,5 +1,5 @@
 <?php
-session_start();
+require_once __DIR__ . '/session_config.php';
 require_once 'otp_helper.php';
 
 $host = "localhost";
@@ -23,7 +23,7 @@ $result = mysqli_stmt_get_result($stmt);
 $userData = mysqli_fetch_assoc($result);
 
 if (!$userData || $userData['is_verified'] == 1) {
-    unset($_SESSION['pending_verify_id'], $_SESSION['pending_verify_method'], $_SESSION['dev_otp_info']);
+    unset($_SESSION['pending_verify_id'], $_SESSION['pending_verify_method'], $_SESSION['dev_otp_info'], $_SESSION['google_auto_login']);
     header("Location: login.php");
     exit;
 }
@@ -43,7 +43,17 @@ if (isset($_POST['verify'])) {
         mysqli_stmt_bind_param($upd, "i", $user_id);
         mysqli_stmt_execute($upd);
 
-        unset($_SESSION['pending_verify_id'], $_SESSION['pending_verify_method'], $_SESSION['dev_otp_info']);
+        $isGoogleLogin = !empty($_SESSION['google_auto_login']);
+        unset($_SESSION['pending_verify_id'], $_SESSION['pending_verify_method'], $_SESSION['dev_otp_info'], $_SESSION['google_auto_login']);
+
+        if ($isGoogleLogin) {
+            $_SESSION['user_id']  = $user_id;
+            $_SESSION['id']       = $user_id;
+            $_SESSION['username'] = $userData['username'];
+            header("Location: index.php");
+            exit;
+        }
+
         header("Location: login.php?verified=1");
         exit;
     }
@@ -110,7 +120,7 @@ if (isset($_POST['resend'])) {
 
         <form action="" method="POST" class="space-y-4">
             <div>
-                <input type="text" name="otp_code" maxlength="6" pattern="[0-9]{6}" placeholder="••••••" required autofocus
+                <input type="text" name="otp_code" maxlength="6" pattern="[0-9]{6}" inputmode="numeric" placeholder="••••••" required autofocus
                     class="w-full bg-[#0b0f19] border border-slate-700/80 rounded-xl px-4 py-3.5 text-center text-2xl font-extrabold tracking-[0.5em] text-white focus:outline-none focus:border-purple-500 transition-all">
             </div>
 
